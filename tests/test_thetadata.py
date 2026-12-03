@@ -55,6 +55,9 @@ def test_get_retries_on_timeout(monkeypatch):
         status_code = 200
         text = "a,b\n1,2\n"
 
+        def raise_for_status(self):
+            pass
+
     def fake(url, params, timeout):
         calls.append(timeout)
         if len(calls) < 2:
