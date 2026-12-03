@@ -2,4 +2,4 @@ numpy>=1.26
 pandas>=2.1
 requests>=2.31
 pytest>=8
-# 实盘阶段再加: ib_async (IBKR TWS API 的 Python 封装)
+ib_async>=2.0  # IBKR TWS API 的 Python 封装

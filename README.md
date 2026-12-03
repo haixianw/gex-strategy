@@ -11,9 +11,10 @@ Put/Call Wall 作目标，CHOCH / 前摆动点作止损。正 GEX 日不做或�
 | `gexlab/bs.py` | Black-Scholes gamma、价格、隐含波动率（二分法） |
 | `gexlab/gex.py` | GEX 引擎：逐行权价 GEX、Net GEX、Gamma Flip、Call/Put Wall；做市商仓位符号可替换 |
 | `gexlab/structure.py` | 摆动点、BOS、CHOCH 识别（无未来函数：摆动点在右侧 N 根 K 线后才确认） |
-| `gexlab/data/cboe.py` | CBOE 免费延迟期权链（需在自己电脑上运行，云端 IP 会被拦） |
+| `gexlab/data/ibkr.py` | 通过 TWS / IB Gateway 拉期权链（OI、模型 IV、gamma），推荐的数据源 |
+| `gexlab/data/cboe.py` | CBOE 免费延迟期权链（经常被 CBOE 反爬拦截，备用） |
 | `gexlab/data/yahoo.py` | Yahoo 5 分钟 K 线（只有最近 60 天，用于原型） |
-| `scripts/gex_snapshot.py` | 打印当前 GEX 快照：`python scripts/gex_snapshot.py SPY --max-dte 60` |
+| `scripts/gex_snapshot.py` | 打印当前 GEX 快照：`python scripts/gex_snapshot.py SPY --source ibkr --port 7496 --max-dte 30` |
 | `scripts/bos_baseline.py` | 不加 GEX 过滤时，BOS/CHOCH 之后 30 分钟的表现（对照组） |
 | `tests/` | 单元测试：`python -m pytest -q` |
 

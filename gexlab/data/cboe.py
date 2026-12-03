@@ -43,5 +43,8 @@ def parse(payload: dict) -> tuple[pd.DataFrame, float, pd.Timestamp]:
 
 def fetch(symbol: str = "SPY") -> tuple[pd.DataFrame, float, pd.Timestamp]:
     r = requests.get(URL.format(symbol=symbol.upper()), headers=HEADERS, timeout=30)
+    if r.status_code == 403:
+        raise RuntimeError("CBOE refused the request (HTTP 403, bot protection). "
+                           "Use --source ibkr instead.")
     r.raise_for_status()
     return parse(r.json())
