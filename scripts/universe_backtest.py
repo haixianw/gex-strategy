@@ -27,6 +27,8 @@ def main():
     ap.add_argument("--symbols", nargs="*", default=UNIVERSE)
     ap.add_argument("--gex-dir", default=None)
     ap.add_argument("--max-pct", type=float, default=0.2)
+    ap.add_argument("--allow-positive", action="store_true",
+                    help="percentile only: do not require net GEX < 0")
     ap.add_argument("--bars", choices=["yahoo", "ibkr"], default="yahoo",
                     help="ibkr = multi-year cache from scripts/download_ibkr_bars.py")
     ap.add_argument("--start", default=None)
@@ -54,7 +56,7 @@ def main():
             if not f.exists():
                 continue
             g = pd.read_csv(f, index_col="date", parse_dates=True)
-            al = al & to_bar_allow(b.index, daily_regime(g, a.max_pct))
+            al = al & to_bar_allow(b.index, daily_regime(g, a.max_pct, require_negative=not a.allow_positive))
         bars[s], sigs[s], allow[s] = b, sg, al
     print(f"universe: {list(bars)}")
 
