@@ -36,7 +36,10 @@ def _get(path: str, params: dict, base: str = BASE, timeout: int = 300) -> pd.Da
 def _cached(name: str, symbol: str, fn) -> pd.DataFrame:
     f = CACHE / symbol / f"{name}.csv.gz"
     if f.exists():
-        return pd.read_csv(f)
+        try:
+            return pd.read_csv(f)
+        except pd.errors.EmptyDataError:  # cached "no data" day (holiday / before listing)
+            return pd.DataFrame()
     df = fn()
     f.parent.mkdir(parents=True, exist_ok=True)
     df.to_csv(f, index=False)
@@ -181,3 +184,26 @@ def daily_gex_history(symbol: str, start: str, end: str, max_dte: int = 60, verb
         except Exception:  # noqa: BLE001
             pass
     return pd.DataFrame(rows).set_index("date") if rows else pd.DataFrame()
+
+
+def prefetch_daily(symbol: str, start: str, end: str, max_dte: int = 60, workers: int = 4,
+                   verbose: bool = True) -> None:
+    """Download (into the cache) OI and EOD greeks for every business day in [start-5d, end],
+    using `workers` parallel requests (Options Standard allows 4). Missing days (holidays)
+    are cached as empty files so they are not requested again."""
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+
+    days = [d.strftime("%Y%m%d") for d in pd.bdate_range(pd.Timestamp(start) - pd.Timedelta(days=5), end)]
+    jobs = [(open_interest, d) for d in days] + [(eod_greeks, d) for d in days]
+    done = 0
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        futs = {ex.submit(fn, symbol, d, max_dte): (fn.__name__, d) for fn, d in jobs}
+        for f in as_completed(futs):
+            done += 1
+            try:
+                f.result()
+            except Exception as e:  # noqa: BLE001
+                if verbose:
+                    print(f"  {symbol} {futs[f]}: {e}")
+            if verbose and done % 100 == 0:
+                print(f"  {symbol}: {done}/{len(jobs)} requests")

@@ -35,3 +35,12 @@ def test_intraday_gex(monkeypatch, tmp_path):
 def test_month_chunks():
     assert list(td._month_chunks("20260115", "20260310")) == [
         ("20260115", "20260131"), ("20260201", "20260228"), ("20260301", "20260310")]
+
+
+def test_empty_day_cached(monkeypatch, tmp_path):
+    monkeypatch.setattr(td, "CACHE", tmp_path)
+    calls = []
+    monkeypatch.setattr(td, "_get", lambda *a, **k: calls.append(1) or pd.DataFrame())
+    assert td.open_interest("SPY", "20261225").empty
+    assert td.open_interest("SPY", "20261225").empty
+    assert len(calls) == 1

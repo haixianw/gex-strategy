@@ -16,10 +16,13 @@ def main():
     out = Path(__file__).resolve().parents[1] / "data_cache" / "daily_gex"
     out.mkdir(parents=True, exist_ok=True)
     for s in syms or UNIVERSE:
-        df = td.daily_gex_history(s, start, end)
+        print(f"== {s}: downloading (4 parallel requests) ...")
+        td.prefetch_daily(s, start, end)
+        df = td.daily_gex_history(s, start, end, verbose=False)
         if len(df):
             df.to_csv(out / f"{s}.csv")
-            print(f"== {s}: {len(df)} days -> {out / (s + '.csv')}")
+            print(f"== {s}: {len(df)} days -> {out / (s + '.csv')}  "
+                  f"(net GEX < 0 on {(df['net_gex'] < 0).mean():.0%} of days)")
 
 
 if __name__ == "__main__":
