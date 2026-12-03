@@ -44,3 +44,24 @@ def test_empty_day_cached(monkeypatch, tmp_path):
     assert td.open_interest("SPY", "20261225").empty
     assert td.open_interest("SPY", "20261225").empty
     assert len(calls) == 1
+
+
+def test_get_retries_on_timeout(monkeypatch):
+    import requests
+
+    calls = []
+
+    class R:
+        status_code = 200
+        text = "a,b\n1,2\n"
+
+    def fake(url, params, timeout):
+        calls.append(timeout)
+        if len(calls) < 2:
+            raise requests.Timeout("slow")
+        return R()
+
+    monkeypatch.setattr(td.requests, "get", fake)
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    df = td._get("/x", {})
+    assert len(calls) == 2 and calls[1] > calls[0] and df.shape == (1, 2)

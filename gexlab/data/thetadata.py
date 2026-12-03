@@ -24,9 +24,22 @@ NY = "America/New_York"
 CACHE = Path(__file__).resolve().parents[2] / "data_cache" / "thetadata"
 
 
-def _get(path: str, params: dict, base: str = BASE, timeout: int = 300) -> pd.DataFrame:
+def _get(path: str, params: dict, base: str = BASE, timeout: int = 300, retries: int = 3) -> pd.DataFrame:
+    """GET with retries: large chains (e.g. NVDA) can time out when the Terminal is busy."""
+    import time
+
     params = {**params, "format": "csv"}
-    r = requests.get(f"{base}{path}", params=params, timeout=timeout)
+    for attempt in range(retries):
+        try:
+            r = requests.get(f"{base}{path}", params=params, timeout=timeout * (attempt + 1))
+            if r.status_code in (429, 500, 502, 503, 504) and attempt < retries - 1:
+                time.sleep(15 * (attempt + 1))
+                continue
+            break
+        except (requests.Timeout, requests.ConnectionError):
+            if attempt == retries - 1:
+                raise
+            time.sleep(15 * (attempt + 1))
     if r.status_code == 472 or (r.status_code == 200 and not r.text.strip()):  # no data
         return pd.DataFrame()
     r.raise_for_status()
