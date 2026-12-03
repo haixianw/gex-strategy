@@ -1,0 +1,63 @@
+import numpy as np
+import pandas as pd
+
+from gexlab.backtest import BacktestConfig, run, stats
+from gexlab.costs import IBKRProCosts
+
+NOCOST = IBKRProCosts(plan="fixed", sell_reg_bps=0, slippage_bps=0)
+
+
+def make_bars(events, closes, start="2026-12-01 09:30"):
+    idx = pd.date_range(start, periods=len(closes), freq="5min", tz="America/New_York")
+    c = np.asarray(closes, float)
+    df = pd.DataFrame({"open": c, "high": c + 0.2, "low": c - 0.2, "close": c}, index=idx)
+    df["event"] = events
+    df["last_swing_high"] = np.nan
+    df["last_swing_low"] = c - 1.0
+    df["trend"] = 0
+    return df
+
+
+def test_long_hits_target_next_bar_entry():
+    closes = [100, 100, 100.5, 101, 101.5, 102, 102.5, 103, 103.4]
+    ev = ["", "BOS_UP"] + [""] * 7
+    cfg = BacktestConfig(costs=NOCOST, target_r=2.0)
+    tr, eq = run(make_bars(ev, closes), cfg)
+    assert len(tr) == 1
+    t = tr.iloc[0]
+    # signal on bar 1 -> entry at bar 2 open (100.5); stop = swing low at bar 1 (99.0)
+    assert t.entry == 100.5 and t.stop == 99.0
+    assert t.reason == "target" and abs(t.exit - (100.5 + 2 * 1.5)) < 1e-9
+    assert abs(t.r_multiple - 2.0) < 0.05  # small $1 min commission each side
+
+
+def test_stop_wins_when_both_hit_and_eod_flat():
+    closes = [100, 100, 100.5, 100.5]
+    ev = ["", "BOS_UP", "", ""]
+    b = make_bars(ev, closes)
+    b.iloc[3, b.columns.get_loc("low")] = 95      # huge range bar hits stop
+    b.iloc[3, b.columns.get_loc("high")] = 110    # ...and target
+    tr, _ = run(b, BacktestConfig(costs=NOCOST))
+    assert tr.iloc[0].reason == "stop"
+
+
+def test_regime_filter_blocks_entries():
+    closes = [100, 100, 100.5, 101, 102, 103]
+    ev = ["", "BOS_UP", "", "", "", ""]
+    b = make_bars(ev, closes)
+    allow = pd.DataFrame({"long": False, "short": False}, index=b.index)
+    tr, _ = run(b, BacktestConfig(costs=NOCOST), allow=allow)
+    assert tr.empty
+
+
+def test_eod_exit_and_sizing():
+    closes = [100] * 76 + [100.2, 100.3]  # 78 bars: 09:30 .. 15:55
+    ev = [""] * 78
+    ev[70] = "BOS_UP"  # 15:20 signal
+    tr, eq = run(make_bars(ev, closes), BacktestConfig(costs=NOCOST, target_r=None))
+    t = tr.iloc[0]
+    assert t.reason == "eod"
+    # risk 0.5% of 25k = 125$, risk/share 1.0 -> 125 shares
+    assert t.shares == 125
+    s = stats(tr, eq, 25_000)
+    assert s["trades"] == 1
