@@ -27,12 +27,24 @@ def main():
     ap.add_argument("--symbols", nargs="*", default=UNIVERSE)
     ap.add_argument("--gex-dir", default=None)
     ap.add_argument("--max-pct", type=float, default=0.2)
+    ap.add_argument("--bars", choices=["yahoo", "ibkr"], default="yahoo",
+                    help="ibkr = multi-year cache from scripts/download_ibkr_bars.py")
+    ap.add_argument("--start", default=None)
+    ap.add_argument("--end", default=None)
     a = ap.parse_args()
 
     bars, sigs, allow = {}, {}, {}
     for s in a.symbols:
         try:
-            b = detect_structure(yahoo.fetch_bars(s, "5m", "60d"), 3, 3)
+            if a.bars == "ibkr":
+                from gexlab.data import ibkr
+                raw = ibkr.load_bars(s, a.start, a.end)
+                if raw.empty:
+                    print(f"skip {s}: no cached IBKR bars")
+                    continue
+            else:
+                raw = yahoo.fetch_bars(s, "5m", "60d")
+            b = detect_structure(raw, 3, 3)
         except Exception as e:  # noqa: BLE001
             print(f"skip {s}: {e}")
             continue

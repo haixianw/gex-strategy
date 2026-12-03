@@ -27,6 +27,7 @@ Put/Call Wall 作目标，CHOCH / 前摆动点作止损。正 GEX 日不做或�
 | `gexlab/regime.py` | GEX 状态：每个标的 Net GEX 在自己过去一年中的百分位（无未来函数） |
 | `gexlab/universe.py` | 默认标的池（16 个期权最活跃的 ETF 和大盘股） |
 | `scripts/build_daily_gex.py` | 用 ThetaData 生成每个标的每日开盘 GEX 历史 |
+| `scripts/download_ibkr_bars.py` | 从 IBKR 下载多年 5 分钟 K 线（需 IBKR Pro + TWS API），可断点续传 |
 | `scripts/universe_backtest.py` | 多标的回测，可加 `--gex-dir` 只在极端负 GEX 日交易 |
 | `gexlab/costs.py` | IBKR Pro 手续费模型（Fixed / Tiered）+ 滑点 |
 | `scripts/backtest_demo.py` | 用最近 60 天 Yahoo K 线跑基准回测（无 GEX 过滤） |

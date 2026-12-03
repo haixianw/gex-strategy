@@ -89,3 +89,65 @@ def fetch_chain(symbol: str = "SPY", host: str = "127.0.0.1", port: int = 7497, 
         return chain, float(spot), pd.Timestamp.now(tz=NY)
     finally:
         ib.disconnect()
+
+
+CACHE_BARS = __import__("pathlib").Path(__file__).resolve().parents[2] / "data_cache" / "ibkr_bars"
+
+
+def download_bars(symbols, start: str, end: str, host: str = "127.0.0.1", port: int = 7496,
+                  client_id: int = 18, bar_size: str = "5 mins", pause: float = 11.0, verbose: bool = True):
+    """Download regular-hours 5-minute TRADES bars month by month into data_cache/ibkr_bars/<SYM>/<YYYYMM>.csv.gz.
+
+    IBKR pacing: ~60 historical requests per 10 minutes, so we pause ~11 s between requests.
+    Months already cached are skipped (the current month is always refreshed).
+    """
+    from ib_async import IB, Stock
+
+    months = pd.period_range(pd.Timestamp(start), pd.Timestamp(end), freq="M")
+    this_month = pd.Timestamp.now(tz=NY).to_period("M")
+    ib = IB()
+    ib.connect(host, port, clientId=client_id, readonly=True, timeout=15)
+    try:
+        for sym in symbols:
+            stk = Stock(sym, "SMART", "USD")
+            ib.qualifyContracts(stk)
+            for m in months:
+                f = CACHE_BARS / sym / f"{m.strftime('%Y%m')}.csv.gz"
+                if f.exists() and m != this_month:
+                    continue
+                end_dt = min(m.end_time.tz_localize(NY), pd.Timestamp.now(tz=NY))
+                bars = ib.reqHistoricalData(stk, end_dt.strftime("%Y%m%d %H:%M:%S US/Eastern"), "1 M",
+                                            bar_size, "TRADES", useRTH=True, formatDate=2, timeout=120)
+                df = pd.DataFrame([{"time": b.date, "open": b.open, "high": b.high, "low": b.low,
+                                    "close": b.close, "volume": b.volume} for b in bars])
+                if len(df):
+                    df["time"] = pd.to_datetime(df["time"], utc=True).dt.tz_convert(NY)
+                    df = df[df["time"].dt.to_period("M") == m]
+                f.parent.mkdir(parents=True, exist_ok=True)
+                df.to_csv(f, index=False)
+                if verbose:
+                    print(f"{sym} {m}: {len(df)} bars")
+                ib.sleep(pause)
+    finally:
+        ib.disconnect()
+
+
+def load_bars(symbol: str, start: str | None = None, end: str | None = None) -> pd.DataFrame:
+    """Read cached IBKR bars (NY-indexed OHLCV, regular hours)."""
+    files = sorted((CACHE_BARS / symbol).glob("*.csv.gz"))
+    parts = []
+    for f in files:
+        try:
+            parts.append(pd.read_csv(f))
+        except pd.errors.EmptyDataError:
+            continue
+    if not parts:
+        return pd.DataFrame()
+    df = pd.concat(parts)
+    df.index = pd.to_datetime(df.pop("time"), utc=True).dt.tz_convert(NY)
+    df = df[~df.index.duplicated()].sort_index()
+    if start:
+        df = df[df.index >= pd.Timestamp(start).tz_localize(NY)]
+    if end:
+        df = df[df.index < pd.Timestamp(end).tz_localize(NY) + pd.Timedelta(days=1)]
+    return df.between_time("09:30", "15:55")
