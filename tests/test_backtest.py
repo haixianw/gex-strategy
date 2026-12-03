@@ -54,7 +54,7 @@ def test_eod_exit_and_sizing():
     closes = [100] * 76 + [100.2, 100.3]  # 78 bars: 09:30 .. 15:55
     ev = [""] * 78
     ev[70] = "BOS_UP"  # 15:20 signal
-    tr, eq = run(make_bars(ev, closes), BacktestConfig(costs=NOCOST, target_r=None))
+    tr, eq = run(make_bars(ev, closes), BacktestConfig(equity=25_000, costs=NOCOST, target_r=None))
     t = tr.iloc[0]
     assert t.reason == "eod"
     # risk 0.5% of 25k = 125$, risk/share 1.0 -> 125 shares

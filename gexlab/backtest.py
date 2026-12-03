@@ -28,7 +28,7 @@ from .costs import IBKRProCosts
 
 @dataclass
 class BacktestConfig:
-    equity: float = 25_000.0
+    equity: float = 4_000.0
     risk_per_trade: float = 0.005  # 0.5% of equity per trade
     max_leverage: float = 2.0
     target_r: float | None = 2.0
