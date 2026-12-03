@@ -21,10 +21,22 @@ Put/Call Wall 作目标，CHOCH / 前摆动点作止损。正 GEX 日不做或�
 | `gexlab/fvg.py` | FVG（三根同色 K 线，第 1 根与第 3 根之间的缺口）识别 + 回踩限价进场信号 |
 | `scripts/fvg_backtest.py` | FVG 回踩策略的多种参数回测 |
 | `scripts/plot_structure.py` / `scripts/plot_fvg.py` | 画单日标注图（BOS/CHOCH、FVG 和交易） |
+| `gexlab/strategy_v1.py` | 交易规则 v1 的一键回测 `strategy_v1.backtest(bars, regime_allow=GEX过滤)` |
+| `scripts/fvg_grid.py` | 参数稳健性测试（按最差情况挑参数，防止过拟合） |
 | `gexlab/costs.py` | IBKR Pro 手续费模型（Fixed / Tiered）+ 滑点 |
 | `scripts/backtest_demo.py` | 用最近 60 天 Yahoo K 线跑基准回测（无 GEX 过滤） |
 | `scripts/build_gex_history.py` | 用 ThetaData 下载并生成历史日内 GEX 序列 |
 | `tests/` | 单元测试：`python -m pytest -q` |
+
+## 交易规则 v1（FVG + BOS，`gexlab/strategy_v1.py`）
+1. **前提**：最近 30 分钟内（6 根 K 线）出现过同方向的 BOS 或 CHOCH，且当前结构趋势同向
+2. **形态**：连续 3 根同色 5 分钟 K 线，第 1 根与第 3 根之间有缺口（≥ 2 个基点）
+3. **进场**：在缺口**中间**挂限价单，有效 1 小时；收盘穿过缺口另一侧则撤单
+4. **止损**：第 1 根 K 线的最低价（做空用最高价）再往外 0.1 倍 ATR
+5. **出场**：3R 止盈，否则 15:55 收盘平仓；不移保本
+6. **风控**：每笔风险 0.5%，最多 2 倍杠杆，每天最多 3 笔，当日亏 1.5% 停止；只在 9:45–15:30 开新仓
+
+参数是在 60 天数据上按「SPY/QQQ × 前后两段时间里最差的结果」挑的，属于初版，需要用多年数据和 GEX 过滤再检验。
 
 ## GEX 口径
 `GEX = 符号 × gamma × OI × 100 × 现价² × 1%`，单位：标的每变动 1%，做市商需要对冲的美元金额。

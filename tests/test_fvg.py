@@ -56,3 +56,13 @@ def test_order_expires():
     sig = fvg_signals(b, expire=2)
     tr, _ = run(b, BacktestConfig(equity=25_000, costs=NOCOST), signals=sig)
     assert tr.empty
+
+
+def test_after_bos_filter_window():
+    from gexlab.fvg import after_bos_filter
+    idx = pd.date_range("2026-12-01 09:30", periods=10, freq="5min", tz="America/New_York")
+    b = pd.DataFrame({"event": [""] * 10, "trend": [0] + [1] * 9}, index=idx)
+    b.iloc[1, 0] = "BOS_UP"
+    m = after_bos_filter(b, within=3)
+    assert list(m["long"]) == [False, True, True, True, True, False, False, False, False, False]
+    assert not m["short"].any()

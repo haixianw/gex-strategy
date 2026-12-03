@@ -38,7 +38,9 @@ class BacktestConfig:
     min_risk_bps: float = 5.0  # skip trades whose stop is closer than this (bps of price)
     max_trades_per_day: int = 3
     daily_loss_limit: float = 0.015
+    first_entry_time: str = "09:30"  # signals before this time are ignored
     last_entry_time: str = "15:30"
+    breakeven_at_r: float | None = None  # after price reaches +k R (bar high/low), stop -> entry from next bar
     flat_time: str = "15:55"
     costs: IBKRProCosts = field(default_factory=IBKRProCosts)
 
@@ -170,6 +172,12 @@ def run(bars: pd.DataFrame, cfg: BacktestConfig | None = None,
             elif times[i] >= cfg.flat_time:
                 close_pos(i, c[i], "eod")
 
+        if pos is not None and cfg.breakeven_at_r and not pos.get("be"):
+            d = pos["dir"]
+            trig = pos["entry"] + d * cfg.breakeven_at_r * pos["risk_ps"]
+            if (h[i] >= trig if d == 1 else l[i] <= trig) and not filled_by_limit:
+                pos["stop"], pos["be"] = pos["entry"], True
+
         if equity - day_start_eq <= -cfg.daily_loss_limit * day_start_eq:
             day_halted = True
 
@@ -182,7 +190,7 @@ def run(bars: pd.DataFrame, cfg: BacktestConfig | None = None,
 
         # 4) new signal at this bar's close (newest signal replaces a working order)
         if (pos is None and not day_halted and day_trades < cfg.max_trades_per_day
-                and times[i] < cfg.last_entry_time and i in sig_at):
+                and cfg.first_entry_time <= times[i] < cfg.last_entry_time and i in sig_at):
             r = sig_at[i]
             d = int(r["dir"])
             if (d == 1 and allow_long[i]) or (d == -1 and allow_short[i] and cfg.allow_short):
