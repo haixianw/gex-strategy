@@ -63,12 +63,13 @@ def fvg_signals(bars: pd.DataFrame, entry: str = "top", stop: str = "first_low",
         if r["dir"] == 1:
             lim = r["top"] if entry == "top" else (r["top"] + r["bottom"]) / 2
             stp = (r["candle1_extreme"] if stop == "first_low" else r["bottom"]) - stop_buffer_atr * r["atr"]
-            rows.append((t, 1, lim, stp, "FVG_UP", expire, r["bottom"]))
+            rows.append((t, 1, lim, stp, "FVG_UP", expire, r["bottom"], (r["top"] - r["bottom"]) / r["atr"]))
         else:
             lim = r["bottom"] if entry == "top" else (r["top"] + r["bottom"]) / 2
             stp = (r["candle1_extreme"] if stop == "first_low" else r["top"]) + stop_buffer_atr * r["atr"]
-            rows.append((t, -1, lim, stp, "FVG_DN", expire, r["top"]))
-    cols = ["time", "dir", "limit", "stop", "signal", "expire_bars", "invalid"]
+            rows.append((t, -1, lim, stp, "FVG_DN", expire, r["top"], (r["top"] - r["bottom"]) / r["atr"]))
+    # score = gap size in units of ATR, comparable across symbols
+    cols = ["time", "dir", "limit", "stop", "signal", "expire_bars", "invalid", "score"]
     return pd.DataFrame(rows, columns=cols).set_index("time")
 
 

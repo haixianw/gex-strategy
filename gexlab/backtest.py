@@ -40,6 +40,7 @@ class BacktestConfig:
     daily_loss_limit: float = 0.015
     first_entry_time: str = "09:30"  # signals before this time are ignored
     last_entry_time: str = "15:30"
+    max_position_frac: float = 1.0  # max notional of one position as a fraction of (leveraged) equity
     cash_account: bool = False  # T+1 settlement: total buys per day <= cash settled at the open
     short_via_inverse_etf: bool = False  # short signals executed by BUYING a 1x inverse ETF (SH/PSQ)
     inverse_extra_slippage_bps: float = 2.0  # extra cost per side for the less liquid inverse ETF
@@ -136,7 +137,7 @@ def run(bars: pd.DataFrame, cfg: BacktestConfig | None = None,
         if risk_ps <= entry * cfg.min_risk_bps / 1e4:
             return False
         lev = 1.0 if (cfg.cash_account or (d == -1 and cfg.short_via_inverse_etf)) else cfg.max_leverage
-        cap = equity * lev
+        cap = equity * lev * cfg.max_position_frac
         if cfg.cash_account:
             cap = min(cap, settled_left)
         sh = int(min(equity * cfg.risk_per_trade / risk_ps, cap / entry))

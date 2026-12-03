@@ -117,3 +117,67 @@ def intraday_gex(symbol: str, date: str, interval: str = "5m", max_dte: int = 60
             rows.append({"asof": asof, "spot": spot, "net_gex": v.sum(),
                          "call_gex": v[calls].sum(), "put_gex": v[~calls].sum(), "n_contracts": len(df)})
     return pd.DataFrame(rows).set_index("asof")
+
+
+def eod_greeks(symbol: str, date: str, max_dte: int = 60) -> pd.DataFrame:
+    """End-of-day IV / greeks for every contract on `date` (one day per request)."""
+    return _cached(f"eodgreeks_{date}", symbol, lambda: _get(
+        "/option/history/greeks/eod",
+        {"symbol": symbol, "expiration": "*", "start_date": date, "end_date": date, "max_dte": max_dte}))
+
+
+def daily_open_gex(symbol: str, date: str, prev_date: str, max_dte: int = 60,
+                   sign_model="call_pos_put_neg", with_flip: bool = True) -> dict | None:
+    """Net GEX known at the OPEN of `date`: today's OI (published ~06:30 ET) combined with
+    the previous session's closing IV and price. No intraday data needed, so it is cheap
+    enough to compute for a whole stock universe over many years."""
+    from .. import gex
+
+    oi = open_interest(symbol, date, max_dte)
+    eg = eod_greeks(symbol, prev_date, max_dte)
+    if oi.empty or eg.empty:
+        return None
+    keys = ["expiration", "strike", "right"]
+    m = eg[keys + ["implied_vol", "underlying_price"]].merge(oi[keys + ["open_interest"]], on=keys)
+    chain = pd.DataFrame({"expiry": pd.to_datetime(m["expiration"]), "strike": m["strike"].astype(float),
+                          "right": m["right"].str.upper().str[0], "oi": m["open_interest"],
+                          "iv": m["implied_vol"]})
+    spot = float(eg["underlying_price"].median())
+    asof = pd.Timestamp(date).tz_localize(NY) + pd.Timedelta(hours=9, minutes=30)
+    if with_flip:
+        s, _, _ = gex.compute(chain, spot, asof, sign_model=sign_model)
+        d = s.to_dict()
+    else:
+        df = gex.prepare_chain(chain, spot, asof)
+        d = {"asof": asof, "spot": spot, "net_gex": float(gex.contract_gex(df, spot, sign_model).sum())}
+    d["date"] = pd.Timestamp(date)
+    return d
+
+
+def daily_gex_history(symbol: str, start: str, end: str, max_dte: int = 60, verbose: bool = True,
+                      with_flip: bool = True) -> pd.DataFrame:
+    """Daily open-GEX table over a date range (business days; holidays are skipped)."""
+    days = [d.strftime("%Y%m%d") for d in pd.bdate_range(pd.Timestamp(start) - pd.Timedelta(days=5), end)]
+    rows = []
+    prev = None
+    for d in days:
+        if prev is not None and d >= pd.Timestamp(start).strftime("%Y%m%d"):
+            try:
+                r = daily_open_gex(symbol, d, prev, max_dte, with_flip=with_flip)
+            except Exception as e:  # noqa: BLE001
+                r = None
+                if verbose:
+                    print(f"{symbol} {d}: {e}")
+            if r:
+                rows.append(r)
+                if verbose:
+                    print(f"{symbol} {d}: net GEX {r['net_gex']/1e9:+.3f}B")
+                prev = d
+                continue
+        # find the previous session that actually has data
+        try:
+            if not eod_greeks(symbol, d, max_dte).empty:
+                prev = d
+        except Exception:  # noqa: BLE001
+            pass
+    return pd.DataFrame(rows).set_index("date") if rows else pd.DataFrame()

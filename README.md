@@ -23,6 +23,11 @@ Put/Call Wall 作目标，CHOCH / 前摆动点作止损。正 GEX 日不做或�
 | `scripts/plot_structure.py` / `scripts/plot_fvg.py` | 画单日标注图（BOS/CHOCH、FVG 和交易） |
 | `gexlab/strategy_v1.py` | 交易规则 v1 的一键回测 `strategy_v1.backtest(bars, regime_allow=GEX过滤)` |
 | `scripts/fvg_grid.py` | 参数稳健性测试（按最差情况挑参数，防止过拟合） |
+| `gexlab/portfolio.py` | 多标的回测：同一时刻多个信号时选缺口最大的（缺口 ÷ ATR），全局只持一个仓位；支持现金账户 T+1 交割限制 |
+| `gexlab/regime.py` | GEX 状态：每个标的 Net GEX 在自己过去一年中的百分位（无未来函数） |
+| `gexlab/universe.py` | 默认标的池（16 个期权最活跃的 ETF 和大盘股） |
+| `scripts/build_daily_gex.py` | 用 ThetaData 生成每个标的每日开盘 GEX 历史 |
+| `scripts/universe_backtest.py` | 多标的回测，可加 `--gex-dir` 只在极端负 GEX 日交易 |
 | `gexlab/costs.py` | IBKR Pro 手续费模型（Fixed / Tiered）+ 滑点 |
 | `scripts/backtest_demo.py` | 用最近 60 天 Yahoo K 线跑基准回测（无 GEX 过滤） |
 | `scripts/build_gex_history.py` | 用 ThetaData 下载并生成历史日内 GEX 序列 |
