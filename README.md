@@ -16,6 +16,11 @@ Put/Call Wall 作目标，CHOCH / 前摆动点作止损。正 GEX 日不做或�
 | `gexlab/data/yahoo.py` | Yahoo 5 分钟 K 线（只有最近 60 天，用于原型） |
 | `scripts/gex_snapshot.py` | 打印当前 GEX 快照：`python scripts/gex_snapshot.py SPY --source ibkr --port 7496 --max-dte 30` |
 | `scripts/bos_baseline.py` | 不加 GEX 过滤时，BOS/CHOCH 之后 30 分钟的表现（对照组） |
+| `gexlab/data/thetadata.py` | ThetaData v3 历史数据下载 + 逐 5 分钟重建历史 GEX（订阅 Standard 后可用） |
+| `gexlab/backtest.py` | 日内回测引擎：下一根开盘进场、摆动点止损、R 倍数止盈、收盘前平仓、按风险算仓位、日亏损上限；`allow` 参数接入 GEX 过滤 |
+| `gexlab/costs.py` | IBKR Pro 手续费模型（Fixed / Tiered）+ 滑点 |
+| `scripts/backtest_demo.py` | 用最近 60 天 Yahoo K 线跑基准回测（无 GEX 过滤） |
+| `scripts/build_gex_history.py` | 用 ThetaData 下载并生成历史日内 GEX 序列 |
 | `tests/` | 单元测试：`python -m pytest -q` |
 
 ## GEX 口径
@@ -27,8 +32,8 @@ Put/Call Wall 作目标，CHOCH / 前摆动点作止损。正 GEX 日不做或�
 Gamma Flip = 把价格在 ±8% 范围内平移、重新计算总 GEX 后，离现价最近的零点。
 
 ## 路线图
-1. ✅ GEX 引擎、结构识别、对照组统计
-2. ⏳ 在你电脑上用 CBOE 数据跑 GEX 快照，和 Obelion 对比
+1. ✅ GEX 引擎、结构识别、对照组统计、回测引擎、手续费模型
+2. ⏳ IBKR Pro 生效后，用 TWS 跑实时 GEX 快照，和 Obelion 对比
 3. ⏳ 订阅 ThetaData 一个月，下载 SPY/QQQ 多年每日期权链 + 5 分钟 K 线，重建历史 GEX 序列
 4. ⏳ 事件研究：按 GEX 正负 / 历史百分位分组，比较 BOS 后的收益、波动率
 5. ⏳ 完整回测（手续费、滑点、风控、样本外）
