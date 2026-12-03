@@ -18,6 +18,9 @@ Put/Call Wall 作目标，CHOCH / 前摆动点作止损。正 GEX 日不做或�
 | `scripts/bos_baseline.py` | 不加 GEX 过滤时，BOS/CHOCH 之后 30 分钟的表现（对照组） |
 | `gexlab/data/thetadata.py` | ThetaData v3 历史数据下载 + 逐 5 分钟重建历史 GEX（订阅 Standard 后可用） |
 | `gexlab/backtest.py` | 日内回测引擎：下一根开盘进场、摆动点止损、R 倍数止盈、收盘前平仓、按风险算仓位、日亏损上限；`allow` 参数接入 GEX 过滤 |
+| `gexlab/fvg.py` | FVG（三根同色 K 线，第 1 根与第 3 根之间的缺口）识别 + 回踩限价进场信号 |
+| `scripts/fvg_backtest.py` | FVG 回踩策略的多种参数回测 |
+| `scripts/plot_structure.py` / `scripts/plot_fvg.py` | 画单日标注图（BOS/CHOCH、FVG 和交易） |
 | `gexlab/costs.py` | IBKR Pro 手续费模型（Fixed / Tiered）+ 滑点 |
 | `scripts/backtest_demo.py` | 用最近 60 天 Yahoo K 线跑基准回测（无 GEX 过滤） |
 | `scripts/build_gex_history.py` | 用 ThetaData 下载并生成历史日内 GEX 序列 |

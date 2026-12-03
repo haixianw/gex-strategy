@@ -1,4 +1,4 @@
-"""Intraday bar-by-bar backtester for structure-break entries with an optional regime filter.
+"""Intraday bar-by-bar backtester (market or limit-order signals) with an optional regime filter.
 
 Rules (all decisions use only information available at the bar close):
 - Signal on bar i (a BOS/CHOCH event from gexlab.structure) -> enter at bar i+1 OPEN.
@@ -43,18 +43,42 @@ class BacktestConfig:
     costs: IBKRProCosts = field(default_factory=IBKRProCosts)
 
 
-def run(bars: pd.DataFrame, cfg: BacktestConfig | None = None,
-        allow: pd.DataFrame | None = None) -> tuple[pd.DataFrame, pd.Series]:
-    """bars: output of structure.detect_structure (DatetimeIndex, NY time).
+def structure_signals(bars: pd.DataFrame, cfg: BacktestConfig) -> pd.DataFrame:
+    """BOS/CHOCH events -> market orders at the next bar open, stop at the last opposite swing."""
+    rows = []
+    for t, r in bars[bars["event"] != ""].iterrows():
+        if r["event"] in cfg.events_long:
+            stop = r["last_swing_low"] if np.isfinite(r["last_swing_low"]) else r["low"]
+            rows.append((t, 1, np.nan, stop, r["event"], 1, np.nan))
+        elif cfg.allow_short and r["event"] in cfg.events_short:
+            stop = r["last_swing_high"] if np.isfinite(r["last_swing_high"]) else r["high"]
+            rows.append((t, -1, np.nan, stop, r["event"], 1, np.nan))
+    return _signal_frame(rows)
 
+
+def _signal_frame(rows) -> pd.DataFrame:
+    cols = ["time", "dir", "limit", "stop", "signal", "expire_bars", "invalid"]
+    return pd.DataFrame(rows, columns=cols).set_index("time")
+
+
+def run(bars: pd.DataFrame, cfg: BacktestConfig | None = None,
+        allow: pd.DataFrame | None = None, signals: pd.DataFrame | None = None
+        ) -> tuple[pd.DataFrame, pd.Series]:
+    """Simulate one-position-at-a-time intraday trading.
+
+    bars    : OHLC with NY DatetimeIndex (for structure signals: output of detect_structure).
+    signals : optional DataFrame indexed by the bar time at which the signal is KNOWN (bar close):
+              dir (+1/-1), limit (NaN = market order at next open; else limit price),
+              stop, signal (label), expire_bars (limit order lifetime in bars),
+              invalid (cancel unfilled order if a bar CLOSES beyond this level; NaN = none).
+              Defaults to BOS/CHOCH market orders from structure_signals().
     Returns (trades DataFrame, equity curve Series indexed by bar time).
     """
     cfg = cfg or BacktestConfig()
+    if signals is None:
+        signals = structure_signals(bars, cfg)
     idx = bars.index
     o, h, l, c = (bars[k].to_numpy() for k in ("open", "high", "low", "close"))
-    ev = bars["event"].to_numpy()
-    sw_hi = bars["last_swing_high"].to_numpy()
-    sw_lo = bars["last_swing_low"].to_numpy()
     if allow is not None:
         allow = allow.reindex(idx).fillna(False)
         allow_long = allow["long"].to_numpy(bool)
@@ -62,14 +86,19 @@ def run(bars: pd.DataFrame, cfg: BacktestConfig | None = None,
     else:
         allow_long = np.ones(len(bars), bool)
         allow_short = np.ones(len(bars), bool)
+    sig_at = {}
+    pos_of = {t: i for i, t in enumerate(idx)}
+    for t, r in signals.iterrows():
+        if t in pos_of:
+            sig_at[pos_of[t]] = r  # last signal on a bar wins
     times = idx.strftime("%H:%M")
     dates = idx.date
 
     equity = cfg.equity
     eq_curve = np.empty(len(bars))
     trades = []
-    pos = None  # dict for open position
-    pending = None  # (direction, stop) to enter next bar
+    pos = None
+    order = None
     day = None
     day_start_eq = equity
     day_trades = 0
@@ -90,31 +119,48 @@ def run(bars: pd.DataFrame, cfg: BacktestConfig | None = None,
         })
         pos = None
 
+    def open_pos(i, d, entry, stop, sig):
+        nonlocal pos, day_trades
+        risk_ps = (entry - stop) * d
+        if risk_ps <= entry * cfg.min_risk_bps / 1e4:
+            return False
+        sh = int(min(equity * cfg.risk_per_trade / risk_ps, equity * cfg.max_leverage / entry))
+        if sh <= 0:
+            return False
+        tgt = entry + d * cfg.target_r * risk_ps if cfg.target_r else None
+        pos = {"dir": d, "shares": sh, "entry": entry, "stop": stop, "target": tgt,
+               "risk_ps": risk_ps, "time": idx[i], "signal": sig,
+               "entry_cost": cfg.costs.total(sh, entry, "buy" if d == 1 else "sell")}
+        day_trades += 1
+        return True
+
     for i in range(len(bars)):
         if dates[i] != day:
             day, day_start_eq, day_trades, day_halted = dates[i], equity, 0, False
-            pending = None
+            order = None
 
-        # 1) fill pending entry at this bar's open
-        if pending is not None and pos is None:
-            d, stop, sig = pending
-            entry = o[i]
-            risk_ps = (entry - stop) * d
-            if risk_ps > entry * cfg.min_risk_bps / 1e4:
-                sh = int(min(equity * cfg.risk_per_trade / risk_ps, equity * cfg.max_leverage / entry))
-                if sh > 0:
-                    tgt = entry + d * cfg.target_r * risk_ps if cfg.target_r else None
-                    pos = {"dir": d, "shares": sh, "entry": entry, "stop": stop, "target": tgt,
-                           "risk_ps": risk_ps, "time": idx[i], "signal": sig,
-                           "entry_cost": cfg.costs.total(sh, entry, "buy" if d == 1 else "sell")}
-                    day_trades += 1
-        pending = None
+        # 1) try to fill a working order on this bar
+        filled_by_limit = False
+        if order is not None and pos is None:
+            d, lim, stop = order["dir"], order["limit"], order["stop"]
+            if not np.isfinite(lim):  # market: next open
+                open_pos(i, d, o[i], stop, order["signal"])
+                order = None
+            else:
+                touched = l[i] <= lim if d == 1 else h[i] >= lim
+                if touched:
+                    better_open = o[i] <= lim if d == 1 else o[i] >= lim
+                    fill = o[i] if better_open else lim
+                    filled_by_limit = open_pos(i, d, fill, stop, order["signal"]) and not better_open
+                    order = None
 
         # 2) manage open position within this bar
         if pos is not None:
             d = pos["dir"]
             stop_hit = l[i] <= pos["stop"] if d == 1 else h[i] >= pos["stop"]
-            tgt_hit = pos["target"] is not None and (h[i] >= pos["target"] if d == 1 else l[i] <= pos["target"])
+            # a limit fill happens mid-bar: we cannot know if the target came after it, so skip target
+            tgt_hit = (not filled_by_limit and pos["target"] is not None
+                       and (h[i] >= pos["target"] if d == 1 else l[i] <= pos["target"]))
             if stop_hit:
                 gap = o[i] < pos["stop"] if d == 1 else o[i] > pos["stop"]
                 close_pos(i, o[i] if gap else pos["stop"], "stop")
@@ -127,15 +173,22 @@ def run(bars: pd.DataFrame, cfg: BacktestConfig | None = None,
         if equity - day_start_eq <= -cfg.daily_loss_limit * day_start_eq:
             day_halted = True
 
-        # 3) new signal at this bar's close -> enter next bar
+        # 3) expire / invalidate unfilled limit orders at this bar's close
+        if order is not None:
+            inv = order["invalid"]
+            broken = np.isfinite(inv) and (c[i] < inv if order["dir"] == 1 else c[i] > inv)
+            if broken or i >= order["expires_at"] or day_halted or times[i] >= cfg.last_entry_time:
+                order = None
+
+        # 4) new signal at this bar's close (newest signal replaces a working order)
         if (pos is None and not day_halted and day_trades < cfg.max_trades_per_day
-                and times[i] < cfg.last_entry_time and ev[i]):
-            if ev[i] in cfg.events_long and allow_long[i]:
-                stop = sw_lo[i] if np.isfinite(sw_lo[i]) else l[i]
-                pending = (1, stop, ev[i])
-            elif cfg.allow_short and ev[i] in cfg.events_short and allow_short[i]:
-                stop = sw_hi[i] if np.isfinite(sw_hi[i]) else h[i]
-                pending = (-1, stop, ev[i])
+                and times[i] < cfg.last_entry_time and i in sig_at):
+            r = sig_at[i]
+            d = int(r["dir"])
+            if (d == 1 and allow_long[i]) or (d == -1 and allow_short[i] and cfg.allow_short):
+                order = {"dir": d, "limit": float(r["limit"]), "stop": float(r["stop"]),
+                         "signal": r["signal"], "invalid": float(r["invalid"]),
+                         "expires_at": i + int(r["expire_bars"])}
 
         mark = equity
         if pos is not None:
