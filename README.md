@@ -1,0 +1,34 @@
+# gex-strategy：SPY/QQQ 负 GEX + 5 分钟结构 日内策略研究框架
+
+## 策略假设
+Net GEX 为负（做市商 short gamma）时，行情更容易单边延续；此时只做 5 分钟 BOS 方向的顺势单，
+Put/Call Wall 作目标，CHOCH / 前摆动点作止损。正 GEX 日不做或改做区间。
+**先用数据验证假设，再写交易逻辑。**
+
+## 目录
+| 路径 | 作用 |
+|---|---|
+| `gexlab/bs.py` | Black-Scholes gamma、价格、隐含波动率（二分法） |
+| `gexlab/gex.py` | GEX 引擎：逐行权价 GEX、Net GEX、Gamma Flip、Call/Put Wall；做市商仓位符号可替换 |
+| `gexlab/structure.py` | 摆动点、BOS、CHOCH 识别（无未来函数：摆动点在右侧 N 根 K 线后才确认） |
+| `gexlab/data/cboe.py` | CBOE 免费延迟期权链（需在自己电脑上运行，云端 IP 会被拦） |
+| `gexlab/data/yahoo.py` | Yahoo 5 分钟 K 线（只有最近 60 天，用于原型） |
+| `scripts/gex_snapshot.py` | 打印当前 GEX 快照：`python scripts/gex_snapshot.py SPY --max-dte 60` |
+| `scripts/bos_baseline.py` | 不加 GEX 过滤时，BOS/CHOCH 之后 30 分钟的表现（对照组） |
+| `tests/` | 单元测试：`python -m pytest -q` |
+
+## GEX 口径
+`GEX = 符号 × gamma × OI × 100 × 现价² × 1%`，单位：标的每变动 1%，做市商需要对冲的美元金额。
+- `call_pos_put_neg`（默认，与 Obelion / Quant Data 一致）：Call 记正、Put 记负
+- `all_short`：假设做市商卖出所有期权
+- 也可以传入自定义函数（以后可做「按成交方向推断」的模型）
+
+Gamma Flip = 把价格在 ±8% 范围内平移、重新计算总 GEX 后，离现价最近的零点。
+
+## 路线图
+1. ✅ GEX 引擎、结构识别、对照组统计
+2. ⏳ 在你电脑上用 CBOE 数据跑 GEX 快照，和 Obelion 对比
+3. ⏳ 订阅 ThetaData 一个月，下载 SPY/QQQ 多年每日期权链 + 5 分钟 K 线，重建历史 GEX 序列
+4. ⏳ 事件研究：按 GEX 正负 / 历史百分位分组，比较 BOS 后的收益、波动率
+5. ⏳ 完整回测（手续费、滑点、风控、样本外）
+6. ⏳ IBKR 模拟账户（ib_async）→ 实盘
