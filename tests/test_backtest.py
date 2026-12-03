@@ -21,7 +21,7 @@ def make_bars(events, closes, start="2026-12-01 09:30"):
 def test_long_hits_target_next_bar_entry():
     closes = [100, 100, 100.5, 101, 101.5, 102, 102.5, 103, 103.4]
     ev = ["", "BOS_UP"] + [""] * 7
-    cfg = BacktestConfig(costs=NOCOST, target_r=2.0)
+    cfg = BacktestConfig(equity=25_000, costs=NOCOST, target_r=2.0)
     tr, eq = run(make_bars(ev, closes), cfg)
     assert len(tr) == 1
     t = tr.iloc[0]
