@@ -40,6 +40,9 @@ class BacktestConfig:
     daily_loss_limit: float = 0.015
     first_entry_time: str = "09:30"  # signals before this time are ignored
     last_entry_time: str = "15:30"
+    cash_account: bool = False  # T+1 settlement: total buys per day <= cash settled at the open
+    short_via_inverse_etf: bool = False  # short signals executed by BUYING a 1x inverse ETF (SH/PSQ)
+    inverse_extra_slippage_bps: float = 2.0  # extra cost per side for the less liquid inverse ETF
     breakeven_at_r: float | None = None  # after price reaches +k R (bar high/low), stop -> entry from next bar
     flat_time: str = "15:55"
     costs: IBKRProCosts = field(default_factory=IBKRProCosts)
@@ -105,12 +108,18 @@ def run(bars: pd.DataFrame, cfg: BacktestConfig | None = None,
     day_start_eq = equity
     day_trades = 0
     day_halted = False
+    settled_left = equity
+
+    def _extra(d, sh, px):
+        if d == -1 and cfg.short_via_inverse_etf:
+            return sh * px * cfg.inverse_extra_slippage_bps / 1e4
+        return 0.0
 
     def close_pos(i, px, reason):
         nonlocal equity, pos
         d, sh = pos["dir"], pos["shares"]
         gross = d * (px - pos["entry"]) * sh
-        cost = pos["entry_cost"] + cfg.costs.total(sh, px, "sell" if d == 1 else "buy")
+        cost = pos["entry_cost"] + cfg.costs.total(sh, px, "sell" if d == 1 else "buy") + _extra(d, sh, px)
         pnl = gross - cost
         equity += pnl
         trades.append({
@@ -122,23 +131,30 @@ def run(bars: pd.DataFrame, cfg: BacktestConfig | None = None,
         pos = None
 
     def open_pos(i, d, entry, stop, sig):
-        nonlocal pos, day_trades
+        nonlocal pos, day_trades, settled_left
         risk_ps = (entry - stop) * d
         if risk_ps <= entry * cfg.min_risk_bps / 1e4:
             return False
-        sh = int(min(equity * cfg.risk_per_trade / risk_ps, equity * cfg.max_leverage / entry))
+        lev = 1.0 if (cfg.cash_account or (d == -1 and cfg.short_via_inverse_etf)) else cfg.max_leverage
+        cap = equity * lev
+        if cfg.cash_account:
+            cap = min(cap, settled_left)
+        sh = int(min(equity * cfg.risk_per_trade / risk_ps, cap / entry))
         if sh <= 0:
             return False
+        if cfg.cash_account:
+            settled_left -= sh * entry
         tgt = entry + d * cfg.target_r * risk_ps if cfg.target_r else None
         pos = {"dir": d, "shares": sh, "entry": entry, "stop": stop, "target": tgt,
                "risk_ps": risk_ps, "time": idx[i], "signal": sig,
-               "entry_cost": cfg.costs.total(sh, entry, "buy" if d == 1 else "sell")}
+               "entry_cost": cfg.costs.total(sh, entry, "buy" if d == 1 else "sell") + _extra(d, sh, entry)}
         day_trades += 1
         return True
 
     for i in range(len(bars)):
         if dates[i] != day:
             day, day_start_eq, day_trades, day_halted = dates[i], equity, 0, False
+            settled_left = equity  # yesterday's sale proceeds have settled (T+1)
             order = None
 
         # 1) try to fill a working order on this bar

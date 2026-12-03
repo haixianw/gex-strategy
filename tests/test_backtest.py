@@ -61,3 +61,17 @@ def test_eod_exit_and_sizing():
     assert t.shares == 125
     s = stats(tr, eq, 25_000)
     assert s["trades"] == 1
+
+
+def test_cash_account_limits_daily_buying():
+    # two signals in one day; with a cash account and 1x, the 2nd trade can only use leftover settled cash
+    closes = [100.0] * 20
+    ev = [""] * 20
+    ev[1] = "BOS_UP"
+    ev[5] = "BOS_UP"
+    b = make_bars(ev, closes)
+    b.iloc[3, b.columns.get_loc("low")] = 98.0  # stop out trade 1 (stop 99)
+    cfg = BacktestConfig(equity=1000, risk_per_trade=0.5, costs=NOCOST, cash_account=True, target_r=None)
+    tr, _ = run(b, cfg)
+    assert tr.iloc[0].shares == 10          # 1000$ / 100 -> 10 shares (cash cap)
+    assert len(tr) == 1                     # no settled cash left for the second buy
