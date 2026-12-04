@@ -25,5 +25,5 @@ def to_bar_allow(bars_index: pd.DatetimeIndex, day_ok: pd.Series, long: bool = T
                  short: bool = True) -> pd.DataFrame:
     """Broadcast a daily True/False regime onto intraday bars as an allow-mask."""
     m = pd.Series(day_ok.values, index=pd.to_datetime(day_ok.index).date)
-    v = pd.Series(bars_index.date, index=bars_index).map(m).fillna(False).astype(bool)
+    v = pd.Series(bars_index.date, index=bars_index).map(m).eq(True)
     return pd.DataFrame({"long": v & long, "short": v & short}, index=bars_index)
