@@ -76,7 +76,8 @@ def run(bars: pd.DataFrame, cfg: BacktestConfig | None = None,
     signals : optional DataFrame indexed by the bar time at which the signal is KNOWN (bar close):
               dir (+1/-1), limit (NaN = market order at next open; else limit price),
               stop, signal (label), expire_bars (limit order lifetime in bars),
-              invalid (cancel unfilled order if a bar CLOSES beyond this level; NaN = none).
+              invalid (cancel unfilled order if a bar CLOSES beyond this level; NaN = none),
+              optional target (absolute price; NaN/missing = cfg.target_r).
               Defaults to BOS/CHOCH market orders from structure_signals().
     Returns (trades DataFrame, equity curve Series indexed by bar time).
     """
@@ -132,11 +133,13 @@ def run(bars: pd.DataFrame, cfg: BacktestConfig | None = None,
         })
         pos = None
 
-    def open_pos(i, d, entry, stop, sig):
+    def open_pos(i, d, entry, stop, sig, tgt_abs=np.nan):
         nonlocal pos, day_trades, settled_left
         risk_ps = (entry - stop) * d
         if risk_ps <= entry * cfg.min_risk_bps / 1e4:
             return False
+        if np.isfinite(tgt_abs) and (tgt_abs - entry) * d <= 0:
+            return False  # already at/beyond the per-signal target: skip
         lev = 1.0 if (cfg.cash_account or (d == -1 and cfg.short_via_inverse_etf)) else cfg.max_leverage
         cap = equity * lev * cfg.max_position_frac
         if cfg.cash_account:
@@ -146,7 +149,10 @@ def run(bars: pd.DataFrame, cfg: BacktestConfig | None = None,
             return False
         if cfg.cash_account:
             settled_left -= sh * entry
-        tgt = entry + d * cfg.target_r * risk_ps if cfg.target_r else None
+        if np.isfinite(tgt_abs):  # per-signal absolute target (e.g. Call Wall)
+            tgt = tgt_abs
+        else:
+            tgt = entry + d * cfg.target_r * risk_ps if cfg.target_r else None
         pos = {"dir": d, "shares": sh, "entry": entry, "stop": stop, "target": tgt,
                "risk_ps": risk_ps, "time": idx[i], "signal": sig,
                "entry_cost": cfg.costs.total(sh, entry, "buy" if d == 1 else "sell") + _extra(d, sh, entry)}
@@ -164,14 +170,14 @@ def run(bars: pd.DataFrame, cfg: BacktestConfig | None = None,
         if order is not None and pos is None:
             d, lim, stop = order["dir"], order["limit"], order["stop"]
             if not np.isfinite(lim):  # market: next open
-                open_pos(i, d, o[i], stop, order["signal"])
+                open_pos(i, d, o[i], stop, order["signal"], order["target"])
                 order = None
             else:
                 touched = l[i] <= lim if d == 1 else h[i] >= lim
                 if touched:
                     better_open = o[i] <= lim if d == 1 else o[i] >= lim
                     fill = o[i] if better_open else lim
-                    filled_by_limit = open_pos(i, d, fill, stop, order["signal"]) and not better_open
+                    filled_by_limit = open_pos(i, d, fill, stop, order["signal"], order["target"]) and not better_open
                     order = None
 
         # 2) manage open position within this bar
@@ -214,6 +220,7 @@ def run(bars: pd.DataFrame, cfg: BacktestConfig | None = None,
             if (d == 1 and allow_long[i]) or (d == -1 and allow_short[i] and cfg.allow_short):
                 order = {"dir": d, "limit": float(r["limit"]), "stop": float(r["stop"]),
                          "signal": r["signal"], "invalid": float(r["invalid"]),
+                         "target": float(r["target"]) if "target" in r.index else np.nan,
                          "expires_at": i + int(r["expire_bars"])}
 
         mark = equity

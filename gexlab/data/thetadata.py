@@ -142,13 +142,8 @@ def eod_greeks(symbol: str, date: str, max_dte: int = 60) -> pd.DataFrame:
         {"symbol": symbol, "expiration": "*", "start_date": date, "end_date": date, "max_dte": max_dte}))
 
 
-def daily_open_gex(symbol: str, date: str, prev_date: str, max_dte: int = 60,
-                   sign_model="call_pos_put_neg", with_flip: bool = True) -> dict | None:
-    """Net GEX known at the OPEN of `date`: today's OI (published ~06:30 ET) combined with
-    the previous session's closing IV and price. No intraday data needed, so it is cheap
-    enough to compute for a whole stock universe over many years."""
-    from .. import gex
-
+def open_chain(symbol: str, date: str, prev_date: str, max_dte: int = 60):
+    """(chain, spot) known at the open of `date`: today's OI + previous session's EOD IV and price."""
     oi = open_interest(symbol, date, max_dte)
     eg = eod_greeks(symbol, prev_date, max_dte)
     if oi.empty or eg.empty:
@@ -158,7 +153,20 @@ def daily_open_gex(symbol: str, date: str, prev_date: str, max_dte: int = 60,
     chain = pd.DataFrame({"expiry": pd.to_datetime(m["expiration"]), "strike": m["strike"].astype(float),
                           "right": m["right"].str.upper().str[0], "oi": m["open_interest"],
                           "iv": m["implied_vol"]})
-    spot = float(eg["underlying_price"].median())
+    return chain, float(eg["underlying_price"].median())
+
+
+def daily_open_gex(symbol: str, date: str, prev_date: str, max_dte: int = 60,
+                   sign_model="call_pos_put_neg", with_flip: bool = True) -> dict | None:
+    """Net GEX known at the OPEN of `date`: today's OI (published ~06:30 ET) combined with
+    the previous session's closing IV and price. No intraday data needed, so it is cheap
+    enough to compute for a whole stock universe over many years."""
+    from .. import gex
+
+    oc = open_chain(symbol, date, prev_date, max_dte)
+    if oc is None:
+        return None
+    chain, spot = oc
     asof = pd.Timestamp(date).tz_localize(NY) + pd.Timedelta(hours=9, minutes=30)
     if with_flip:
         s, _, _ = gex.compute(chain, spot, asof, sign_model=sign_model)
