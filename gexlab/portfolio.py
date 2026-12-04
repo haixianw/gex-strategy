@@ -70,7 +70,7 @@ def run_portfolio(bars: dict[str, pd.DataFrame], signals: dict[str, pd.DataFrame
         if cfg.cash_account:
             cap = min(cap, settled_left)
         sh = int(min(equity * cfg.risk_per_trade / risk_ps, cap / entry)) if cfg.use_stop else int(cap / entry)
-        if sh <= 0:
+        if sh <= 0 or sh * entry < cfg.min_position_value:
             return False
         if cfg.cash_account:
             settled_left -= sh * entry

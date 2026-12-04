@@ -37,7 +37,7 @@ ETFS = {"SPY": "SH", "QQQ": "PSQ", "IWM": "RWM"}
 REASON = {"stop": "止损", "target": "止盈", "eod": "收盘平仓", "end": "回测结束"}
 
 
-def build(filter_name: str, start: str, gex_dir: str, use_stop: bool = True, target_r: float = 3.0) -> pd.DataFrame:
+def build(filter_name: str, start: str, gex_dir: str, use_stop: bool = True, target_r: float = 3.0, min_pos: float = 0.0) -> pd.DataFrame:
     from gexlab.data import ibkr
 
     bars, sigs, allow = {}, {}, {}
@@ -55,7 +55,8 @@ def build(filter_name: str, start: str, gex_dir: str, use_stop: bool = True, tar
         al = al.assign(short=al["short"] & (s in ETFS))
         bars[s], sigs[s], allow[s] = b, sg, al
         print(f"loaded {s}")
-    cfg = v1.config(cash_account=True, short_via_inverse_etf=True, use_stop=use_stop, target_r=target_r)
+    cfg = v1.config(cash_account=True, short_via_inverse_etf=True, use_stop=use_stop, target_r=target_r,
+                    min_position_value=min_pos)
     tr, _ = run_portfolio(bars, sigs, allow, cfg)
     et = pd.to_datetime(tr["entry_time"], utc=True).dt.tz_convert(NY)
     xt = pd.to_datetime(tr["exit_time"], utc=True).dt.tz_convert(NY)
@@ -138,9 +139,10 @@ def main():
     ap.add_argument("--plot", type=int, default=None, help="draw trade number N from the saved log")
     ap.add_argument("--no-stop", action="store_true", help="no stop loss: exit only at target or 15:55")
     ap.add_argument("--target-r", type=float, default=3.0)
+    ap.add_argument("--min-pos", type=float, default=0.0, help="skip trades with position value below this $")
     a = ap.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
-    tag = a.filter + (f"_nostop_{a.target_r:g}R" if a.no_stop else "")
+    tag = a.filter + (f"_nostop_{a.target_r:g}R" if a.no_stop else "") + (f"_min{a.min_pos:g}" if a.min_pos else "")
     csv = OUT / f"trade_log_{tag}.csv"
 
     if a.plot is not None:
@@ -151,7 +153,7 @@ def main():
         print(f"chart: {p}")
         return
 
-    log = build(a.filter, a.start, a.gex_dir, not a.no_stop, a.target_r)
+    log = build(a.filter, a.start, a.gex_dir, not a.no_stop, a.target_r, a.min_pos)
     log.to_csv(csv, index=False, encoding="utf-8-sig")
     pd.set_option("display.width", 250)
     pd.set_option("display.max_columns", 30)

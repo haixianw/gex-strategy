@@ -44,6 +44,7 @@ class BacktestConfig:
     cash_account: bool = False  # T+1 settlement: total buys per day <= cash settled at the open
     short_via_inverse_etf: bool = False  # short signals executed by BUYING a 1x inverse ETF (SH/PSQ)
     inverse_extra_slippage_bps: float = 2.0  # extra cost per side for the less liquid inverse ETF
+    min_position_value: float = 0.0  # skip trades smaller than this ($), e.g. leftover unsettled cash
     use_stop: bool = True  # False: no stop order; size = all allowed cash; exit only at target or flat_time
     breakeven_at_r: float | None = None  # after price reaches +k R (bar high/low), stop -> entry from next bar
     flat_time: str = "15:55"
@@ -146,7 +147,7 @@ def run(bars: pd.DataFrame, cfg: BacktestConfig | None = None,
         if cfg.cash_account:
             cap = min(cap, settled_left)
         sh = int(min(equity * cfg.risk_per_trade / risk_ps, cap / entry)) if cfg.use_stop else int(cap / entry)
-        if sh <= 0:
+        if sh <= 0 or sh * entry < cfg.min_position_value:
             return False
         if cfg.cash_account:
             settled_left -= sh * entry
