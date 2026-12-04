@@ -28,6 +28,7 @@ def run_portfolio(bars: dict[str, pd.DataFrame], signals: dict[str, pd.DataFrame
             "o": b["open"].to_numpy(), "h": b["high"].to_numpy(),
             "l": b["low"].to_numpy(), "c": b["close"].to_numpy(),
             "al": al["long"].to_numpy(bool), "as": al["short"].to_numpy(bool),
+            "last": np.append(b.index.date[1:] != b.index.date[:-1], True),  # last bar of a session
             "sig": {t: r for t, r in signals.get(s, pd.DataFrame()).iterrows()},
         }
     timeline = sorted(set().union(*[b.index for b in bars.values()]))
@@ -117,7 +118,7 @@ def run_portfolio(bars: dict[str, pd.DataFrame], signals: dict[str, pd.DataFrame
                 elif tgt_hit:
                     gap = a["o"][i] > pos["target"] if d == 1 else a["o"][i] < pos["target"]
                     close(ts, a["o"][i] if gap else pos["target"], "target")
-                elif hm >= cfg.flat_time:
+                elif hm >= cfg.flat_time or a["last"][i]:  # early-close days too
                     close(ts, a["c"][i], "eod")
 
         if equity - day_start_eq <= -cfg.daily_loss_limit * day_start_eq:

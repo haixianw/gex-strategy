@@ -75,3 +75,17 @@ def test_cash_account_limits_daily_buying():
     tr, _ = run(b, cfg)
     assert tr.iloc[0].shares == 10          # 1000$ / 100 -> 10 shares (cash cap)
     assert len(tr) == 1                     # no settled cash left for the second buy
+
+
+def test_flat_on_early_close_day():
+    import numpy as np
+    import pandas as pd
+    from gexlab.backtest import BacktestConfig, run, _signal_frame
+    idx = pd.date_range("2026-11-27 09:30", "2026-11-27 12:55", freq="5min", tz="America/New_York").append(
+        pd.date_range("2026-11-30 09:30", "2026-11-30 10:00", freq="5min", tz="America/New_York"))
+    px = np.full(len(idx), 100.0)
+    bars = pd.DataFrame({"open": px, "high": px + 0.05, "low": px - 0.05, "close": px}, index=idx)
+    sig = _signal_frame([(idx[10], 1, np.nan, 99.0, "test", 1, np.nan)])
+    tr, _ = run(bars, BacktestConfig(target_r=None), signals=sig)
+    assert len(tr) == 1 and tr.iloc[0]["reason"] == "eod"
+    assert tr.iloc[0]["exit_time"].date() == idx[10].date()

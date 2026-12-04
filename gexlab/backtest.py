@@ -7,7 +7,7 @@ Rules (all decisions use only information available at the bar close):
 - Target = entry +/- target_r * risk_per_share (or None for no target).
 - If a bar touches both stop and target, assume the STOP filled first (conservative).
 - Stops fill at the stop price, or at the bar open if it gaps through.
-- Flat by `flat_time` (default 15:55 close). No new entries after `last_entry_time`.
+- Flat by `flat_time` (default 15:55 close), or at the last bar of the session (half days). No new entries after `last_entry_time`.
 - One position at a time; max trades per day; stop trading for the day after
   `daily_loss_limit` (fraction of start-of-day equity) is hit.
 - Size = floor(equity * risk_per_trade / risk_per_share), capped by equity * max_leverage / price.
@@ -99,6 +99,7 @@ def run(bars: pd.DataFrame, cfg: BacktestConfig | None = None,
             sig_at[pos_of[t]] = r  # last signal on a bar wins
     times = idx.strftime("%H:%M")
     dates = idx.date
+    last_bar = np.append(dates[1:] != dates[:-1], True)  # last bar of each session (early closes)
 
     equity = cfg.equity
     eq_curve = np.empty(len(bars))
@@ -186,7 +187,7 @@ def run(bars: pd.DataFrame, cfg: BacktestConfig | None = None,
             elif tgt_hit:
                 gap = o[i] > pos["target"] if d == 1 else o[i] < pos["target"]
                 close_pos(i, o[i] if gap else pos["target"], "target")
-            elif times[i] >= cfg.flat_time:
+            elif times[i] >= cfg.flat_time or last_bar[i]:
                 close_pos(i, c[i], "eod")
 
         if pos is not None and cfg.breakeven_at_r and not pos.get("be"):
