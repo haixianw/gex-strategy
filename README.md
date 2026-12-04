@@ -60,6 +60,14 @@ Gamma Flip = 把价格在 ±8% 范围内平移、重新计算总 GEX 后，离�
 - 因此 GEX 目前只用于风险管理：`scripts/premarket_gex.py` 每天开盘前给出分位、Gamma Flip、墙位和建议仓位倍数。
 - 相关脚本：`gex_filter_study.py`、`cost_lever_study.py`、`gex_daytype_study.py`。
 
+## 盘中提醒 + 主观交易记录（2026-12-04）
+
+1. 每天开盘前：`python scripts/premarket_gex.py`（需要 Theta Terminal）——当天 GEX 分位和墙位。
+2. 盘中：`python scripts/live_scanner.py --port 7496`（需要 TWS 登录、API 开启，只提醒不下单）。
+   出现 BOS 之后的 FVG 就在终端打印并弹出 macOS 通知，同时写入 `data_cache/live/signals_YYYYMMDD.csv`。
+3. 在记录表里填 `taken`（y/n）、`reason`，做了的再填 `my_entry` / `my_exit` / `my_pnl`。
+4. 一两个月后：`python scripts/journal_review.py`——对比做了的信号和跳过的信号，看主观判断有没有带来优势。
+
 ## 路线图
 1. ✅ GEX 引擎、结构识别、对照组统计、回测引擎、手续费模型
 2. ⏳ IBKR Pro 生效后，用 TWS 跑实时 GEX 快照，和 Obelion 对比
