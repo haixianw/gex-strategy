@@ -89,3 +89,16 @@ def test_flat_on_early_close_day():
     tr, _ = run(bars, BacktestConfig(target_r=None), signals=sig)
     assert len(tr) == 1 and tr.iloc[0]["reason"] == "eod"
     assert tr.iloc[0]["exit_time"].date() == idx[10].date()
+
+
+def test_no_stop_holds_until_close():
+    import numpy as np
+    import pandas as pd
+    from gexlab.backtest import BacktestConfig, run, _signal_frame
+    idx = pd.date_range("2026-12-01 09:30", "2026-12-01 15:55", freq="5min", tz="America/New_York")
+    px = np.linspace(100, 97, len(idx))
+    bars = pd.DataFrame({"open": px, "high": px + 0.02, "low": px - 0.02, "close": px}, index=idx)
+    sig = _signal_frame([(idx[5], 1, np.nan, 99.5, "t", 1, np.nan)])
+    tr, _ = run(bars, BacktestConfig(use_stop=False, target_r=3.0, equity=10_000, max_leverage=1.0), signals=sig)
+    assert len(tr) == 1 and tr.iloc[0]["reason"] == "eod"
+    assert tr.iloc[0]["shares"] == int(10_000 / tr.iloc[0]["entry"])

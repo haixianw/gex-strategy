@@ -69,7 +69,7 @@ def run_portfolio(bars: dict[str, pd.DataFrame], signals: dict[str, pd.DataFrame
         cap = equity * lev * cfg.max_position_frac
         if cfg.cash_account:
             cap = min(cap, settled_left)
-        sh = int(min(equity * cfg.risk_per_trade / risk_ps, cap / entry))
+        sh = int(min(equity * cfg.risk_per_trade / risk_ps, cap / entry)) if cfg.use_stop else int(cap / entry)
         if sh <= 0:
             return False
         if cfg.cash_account:
@@ -109,7 +109,7 @@ def run_portfolio(bars: dict[str, pd.DataFrame], signals: dict[str, pd.DataFrame
             i = a["pos"].get(ts)
             if i is not None:
                 d = pos["dir"]
-                stop_hit = a["l"][i] <= pos["stop"] if d == 1 else a["h"][i] >= pos["stop"]
+                stop_hit = cfg.use_stop and (a["l"][i] <= pos["stop"] if d == 1 else a["h"][i] >= pos["stop"])
                 tgt_hit = (not limit_fill and pos["target"] is not None and
                            (a["h"][i] >= pos["target"] if d == 1 else a["l"][i] <= pos["target"]))
                 if stop_hit:

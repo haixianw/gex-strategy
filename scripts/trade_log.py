@@ -34,10 +34,10 @@ ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "data_cache" / "study"
 NY = "America/New_York"
 ETFS = {"SPY": "SH", "QQQ": "PSQ", "IWM": "RWM"}
-REASON = {"stop": "止损", "target": "止盈(3R)", "eod": "收盘平仓", "end": "回测结束"}
+REASON = {"stop": "止损", "target": "止盈", "eod": "收盘平仓", "end": "回测结束"}
 
 
-def build(filter_name: str, start: str, gex_dir: str) -> pd.DataFrame:
+def build(filter_name: str, start: str, gex_dir: str, use_stop: bool = True, target_r: float = 3.0) -> pd.DataFrame:
     from gexlab.data import ibkr
 
     bars, sigs, allow = {}, {}, {}
@@ -55,7 +55,7 @@ def build(filter_name: str, start: str, gex_dir: str) -> pd.DataFrame:
         al = al.assign(short=al["short"] & (s in ETFS))
         bars[s], sigs[s], allow[s] = b, sg, al
         print(f"loaded {s}")
-    cfg = v1.config(cash_account=True, short_via_inverse_etf=True)
+    cfg = v1.config(cash_account=True, short_via_inverse_etf=True, use_stop=use_stop, target_r=target_r)
     tr, _ = run_portfolio(bars, sigs, allow, cfg)
     et = pd.to_datetime(tr["entry_time"], utc=True).dt.tz_convert(NY)
     xt = pd.to_datetime(tr["exit_time"], utc=True).dt.tz_convert(NY)
@@ -112,7 +112,7 @@ def plot_trade(row: pd.Series, path: Path):
                                    max(abs(r["close"] - r["open"]), 1e-6), color=col))
     t = b.index.strftime("%H:%M")
     ei, xi = list(t).index(row["进场时间"]), list(t).index(row["出场时间"])
-    ax.hlines(row["止损价"], ei, xi, colors="#d73027", ls="--", label=f"止损 {row['止损价']}")
+    ax.hlines(row["止损价"], ei, xi, colors="#d73027", ls="--", label=f"止损/参考线 {row['止损价']}")
     if pd.notna(row["目标价"]):
         ax.hlines(row["目标价"], ei, xi, colors="#1a9850", ls="--", label=f"目标 {row['目标价']}")
     up_trade = row["方向"].startswith("买入")
@@ -136,19 +136,22 @@ def main():
     ap.add_argument("--start", default="2024-01-01")
     ap.add_argument("--gex-dir", default="data_cache/daily_gex")
     ap.add_argument("--plot", type=int, default=None, help="draw trade number N from the saved log")
+    ap.add_argument("--no-stop", action="store_true", help="no stop loss: exit only at target or 15:55")
+    ap.add_argument("--target-r", type=float, default=3.0)
     a = ap.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
-    csv = OUT / f"trade_log_{a.filter}.csv"
+    tag = a.filter + (f"_nostop_{a.target_r:g}R" if a.no_stop else "")
+    csv = OUT / f"trade_log_{tag}.csv"
 
     if a.plot is not None:
         log = pd.read_csv(csv, encoding="utf-8-sig", dtype={"进场时间": str, "出场时间": str})
         row = log[log["编号"] == a.plot].iloc[0]
-        p = OUT / f"trade_{a.filter}_{a.plot}.png"
+        p = OUT / f"trade_{tag}_{a.plot}.png"
         plot_trade(row, p)
         print(f"chart: {p}")
         return
 
-    log = build(a.filter, a.start, a.gex_dir)
+    log = build(a.filter, a.start, a.gex_dir, not a.no_stop, a.target_r)
     log.to_csv(csv, index=False, encoding="utf-8-sig")
     pd.set_option("display.width", 250)
     pd.set_option("display.max_columns", 30)
@@ -166,8 +169,8 @@ def main():
     print(m.to_string())
     print(f"\n合计 {len(log)} 笔，净盈亏 ${log['净盈亏$'].sum():.2f}，其中成本 ${log['成本$'].sum():.2f}；"
           f"出场原因 {log['出场原因'].value_counts().to_dict()}")
-    plot_equity(log, OUT / f"equity_{a.filter}.png", f"策略 v1 现金账户回测（{a.filter}）")
-    print(f"\n完整明细: {csv}\n资金曲线: {OUT / f'equity_{a.filter}.png'}")
+    plot_equity(log, OUT / f"equity_{tag}.png", f"策略 v1 现金账户回测（{tag}）")
+    print(f"\n完整明细: {csv}\n资金曲线: {OUT / f'equity_{tag}.png'}")
 
 
 if __name__ == "__main__":

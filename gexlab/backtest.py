@@ -44,6 +44,7 @@ class BacktestConfig:
     cash_account: bool = False  # T+1 settlement: total buys per day <= cash settled at the open
     short_via_inverse_etf: bool = False  # short signals executed by BUYING a 1x inverse ETF (SH/PSQ)
     inverse_extra_slippage_bps: float = 2.0  # extra cost per side for the less liquid inverse ETF
+    use_stop: bool = True  # False: no stop order; size = all allowed cash; exit only at target or flat_time
     breakeven_at_r: float | None = None  # after price reaches +k R (bar high/low), stop -> entry from next bar
     flat_time: str = "15:55"
     costs: IBKRProCosts = field(default_factory=IBKRProCosts)
@@ -144,7 +145,7 @@ def run(bars: pd.DataFrame, cfg: BacktestConfig | None = None,
         cap = equity * lev * cfg.max_position_frac
         if cfg.cash_account:
             cap = min(cap, settled_left)
-        sh = int(min(equity * cfg.risk_per_trade / risk_ps, cap / entry))
+        sh = int(min(equity * cfg.risk_per_trade / risk_ps, cap / entry)) if cfg.use_stop else int(cap / entry)
         if sh <= 0:
             return False
         if cfg.cash_account:
@@ -183,7 +184,7 @@ def run(bars: pd.DataFrame, cfg: BacktestConfig | None = None,
         # 2) manage open position within this bar
         if pos is not None:
             d = pos["dir"]
-            stop_hit = l[i] <= pos["stop"] if d == 1 else h[i] >= pos["stop"]
+            stop_hit = cfg.use_stop and (l[i] <= pos["stop"] if d == 1 else h[i] >= pos["stop"])
             # a limit fill happens mid-bar: we cannot know if the target came after it, so skip target
             tgt_hit = (not filled_by_limit and pos["target"] is not None
                        and (h[i] >= pos["target"] if d == 1 else l[i] <= pos["target"]))
