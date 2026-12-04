@@ -10,6 +10,6 @@ ADDED = [
     "ORCL", "CRM", "ADBE", "INTC", "ARM", "SMCI", "QCOM", "MRVL",     # tech / semis
     "MSTR", "HOOD", "SOFI", "UBER", "SHOP", "SNOW", "RBLX", "RIVN",   # growth
     "JPM", "BAC", "LLY", "UNH", "BA", "DIS", "WMT", "XOM",            # other large caps
-    "LITE", "IONQ",                                                   # requested by the person
+    "LITE", "IONQ", "QNT",                                            # requested by the person (QNT = Quantinuum, IPO 2026)
 ]
 UNIVERSE = CORE16 + ADDED
