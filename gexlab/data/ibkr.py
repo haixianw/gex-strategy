@@ -98,13 +98,14 @@ def download_bars(symbols, start: str, end: str, host: str = "127.0.0.1", port: 
                   client_id: int = 18, bar_size: str = "5 mins", pause: float = 11.0, verbose: bool = True):
     """Download regular-hours 5-minute TRADES bars month by month into data_cache/ibkr_bars/<SYM>/<YYYYMM>.csv.gz.
 
+    Duration is 35 D (not "1 M", which drops the 1st of 31-day months); rows are then cut to the month.
     IBKR pacing: ~60 historical requests per 10 minutes, so we pause ~11 s between requests.
     Months already cached are skipped (the current month is always refreshed).
     """
     from ib_async import IB, Stock
 
     months = pd.period_range(pd.Timestamp(start), pd.Timestamp(end), freq="M")
-    this_month = pd.Timestamp.now(tz=NY).to_period("M")
+    this_month = pd.Timestamp.now(tz=NY).tz_localize(None).to_period("M")
     ib = IB()
     ib.connect(host, port, clientId=client_id, readonly=True, timeout=15)
     try:
@@ -116,13 +117,13 @@ def download_bars(symbols, start: str, end: str, host: str = "127.0.0.1", port: 
                 if f.exists() and m != this_month:
                     continue
                 end_dt = min(m.end_time.tz_localize(NY), pd.Timestamp.now(tz=NY))
-                bars = ib.reqHistoricalData(stk, end_dt.strftime("%Y%m%d %H:%M:%S US/Eastern"), "1 M",
+                bars = ib.reqHistoricalData(stk, end_dt.strftime("%Y%m%d %H:%M:%S US/Eastern"), "35 D",
                                             bar_size, "TRADES", useRTH=True, formatDate=2, timeout=120)
                 df = pd.DataFrame([{"time": b.date, "open": b.open, "high": b.high, "low": b.low,
                                     "close": b.close, "volume": b.volume} for b in bars])
                 if len(df):
                     df["time"] = pd.to_datetime(df["time"], utc=True).dt.tz_convert(NY)
-                    df = df[df["time"].dt.to_period("M") == m]
+                    df = df[df["time"].dt.tz_localize(None).dt.to_period("M") == m]
                 f.parent.mkdir(parents=True, exist_ok=True)
                 df.to_csv(f, index=False)
                 if verbose:
