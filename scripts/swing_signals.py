@@ -5,7 +5,7 @@ SELL tomorrow at the open : a held symbol closed above its SMA5 today, or has be
 Earnings rule (if data_cache/earnings/earnings.csv exists, from scripts/download_earnings.py):
   no BUY when a report's gap day is within the next 5 sessions; a held symbol whose report gap
   is the session after tomorrow -> SELL tomorrow before the close.
-Data: Yahoo daily bars (no TWS needed). Run after 16:15 ET.
+Data: Yahoo daily bars (no TWS needed). Run after 16:15 ET; bars of sessions not yet closed are dropped.
 
   python scripts/swing_signals.py                         # default: the 9 ETFs
   python scripts/swing_signals.py --held SPY:2026-12-03 QQQ:2026-12-04
@@ -51,6 +51,11 @@ def main():
             print(f"{s}: {e}")
             continue
         d.index = pd.to_datetime(d.index.date)
+        # 23-hour trading: never use a bar for a session that has not closed yet
+        # (today before 16:15 ET, or a "next day" bar that starts with the 21:00 overnight session)
+        now = pd.Timestamp.now(tz="America/New_York")
+        today = pd.Timestamp(now.date())
+        d = d[(d.index < today) | ((d.index == today) & (now.hour * 60 + now.minute >= 16 * 60 + 15))]
         d = add_indicators(d, 200)
         r = d.iloc[-1]
         row = {"symbol": s, "date": d.index[-1].strftime("%Y-%m-%d"), "close": round(r["close"], 2),
