@@ -153,11 +153,13 @@ def main():
         "all signals": (main_t, None),
         "skip high GEX (Q5)": (main_t[main_t["Q"] != "Q5 high"], None),
         "only low GEX (Q1-Q2)": (main_t[main_t["Q"].isin(["Q1 low", "Q2"])], None),
+        "only GEX<0": (main_t[main_t["neg"] == True], None),  # noqa: E712
+        "only GEX<0 and Q1-Q2": (main_t[(main_t["neg"] == True) & main_t["Q"].isin(["Q1 low", "Q2"])], None),  # noqa: E712
         "low GEX -> half size": (main_t, pd.Series(np.where(main_t["Q"] == "Q1 low", 0.5, 1.0), index=main_t.index)),
     }
     prow = []
     for name, (t, mult) in variants.items():
-        for mp in (1, 2):  # mult (if any) is indexed like main_t, and t keeps main_t's index
+        for mp in (1, 2, 3):  # mult (if any) is indexed like main_t, and t keeps main_t's index
             tk, eq = portfolio(t, 4000.0, mp, size_mult=mult, closes=closes)
             prow.append({"variant": name, "max_pos": mp, **stats(tk, eq, 4000.0)})
     spy = closes.get("SPY")

@@ -18,17 +18,20 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from gexlab.data import yahoo  # noqa: E402
 from gexlab.swing import add_indicators  # noqa: E402
+from gexlab.universe import UNIVERSE  # noqa: E402
 
 ETFS = ["SPY", "QQQ", "IWM", "DIA", "SMH", "XLF", "XLE", "TLT", "GLD"]
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--symbols", nargs="*", default=ETFS)
+    ap.add_argument("--symbols", nargs="*", default=None)
+    ap.add_argument("--stocks", action="store_true", help="scan the whole 49-symbol universe instead of the 9 ETFs")
     ap.add_argument("--held", nargs="*", default=[], help="SYMBOL:YYYY-MM-DD (entry date)")
     ap.add_argument("--entry-rsi", type=float, default=10)
     ap.add_argument("--max-hold", type=int, default=10)
     a = ap.parse_args()
+    a.symbols = a.symbols or (UNIVERSE if a.stocks else ETFS)
     held = {h.split(":")[0].upper(): pd.Timestamp(h.split(":")[1]) for h in a.held}
 
     rows = []
@@ -62,6 +65,7 @@ def main():
     buys = out[out["action"].str.startswith("BUY")]
     if len(buys):
         print(f"\nBUY candidates (most oversold first): {', '.join(buys.sort_values('rsi2')['symbol'])}")
+    print("GEX rule: next morning run scripts/premarket_gex.py and only buy candidates whose net_gex_$B < 0.")
     print("\nCheck the last date: if it is not today's session, Yahoo has not updated yet.")
 
 
