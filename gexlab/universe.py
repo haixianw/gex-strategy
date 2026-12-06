@@ -13,3 +13,15 @@ ADDED = [
     "LITE", "IONQ", "QNT",                                            # requested by the person (QNT = Quantinuum, IPO 2026)
 ]
 UNIVERSE = CORE16 + ADDED
+
+# BROAD (2026-12-06): 50 large, mostly "boring" S&P 100 companies that were big BEFORE 2024,
+# including several that did badly since (PFE, CVS, NKE, UPS, TGT, PYPL, MMM, F ...).
+# Used to check that the swing rule is not just an artefact of picking today's winners.
+# Research only (swing_study / swing_signals --broad); not added to the intraday scanner.
+BROAD = [
+    "KO", "PEP", "PG", "JNJ", "MRK", "PFE", "ABBV", "ABT", "TMO", "AMGN", "GILD", "BMY", "CVS", "MDT",
+    "HD", "LOW", "MCD", "SBUX", "NKE", "TGT", "COST",
+    "CAT", "DE", "HON", "GE", "MMM", "UPS", "FDX", "LMT", "RTX",
+    "CVX", "COP", "T", "VZ", "CMCSA", "CSCO", "IBM", "TXN",
+    "V", "MA", "PYPL", "GS", "MS", "C", "WFC", "AXP", "SCHW", "F", "GM", "BLK",
+]

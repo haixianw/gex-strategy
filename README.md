@@ -75,3 +75,15 @@ Gamma Flip = 把价格在 ±8% 范围内平移、重新计算总 GEX 后，离�
 4. ⏳ 事件研究：按 GEX 正负 / 历史百分位分组，比较 BOS 后的收益、波动率
 5. ⏳ 完整回测（手续费、滑点、风控、样本外）
 6. ⏳ IBKR 模拟账户（ib_async）→ 实盘
+
+
+## Swing study: earnings rule and the BROAD universe (2026-12-06)
+
+- `scripts/download_earnings.py` downloads historical + upcoming earnings dates (Nasdaq calendar, free) into
+  `data_cache/earnings/earnings.csv`. Earnings rule: no entry when a report falls within the next 5 sessions;
+  a held stock is sold at the close of the session before the report's gap.
+- `gexlab.universe.BROAD`: 50 older large caps (incl. ones that did badly since 2024) to test whether the
+  swing rule only works on today's hot stocks. Daily bars: `scripts/download_ibkr_daily.py` (one request per symbol).
+- `python scripts/swing_study.py --set broad|all --no-grid` reports per trade by group (ETF / hot / broad),
+  earnings rule on/off and GEX sign, plus $4k portfolios. `swing_signals.py --stocks --broad` applies the
+  earnings rule live.

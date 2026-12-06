@@ -133,6 +133,43 @@ def download_bars(symbols, start: str, end: str, host: str = "127.0.0.1", port: 
         ib.disconnect()
 
 
+CACHE_DAILY = CACHE_BARS.parent / "ibkr_daily"
+
+
+def download_daily(symbols, duration: str = "4 Y", host: str = "127.0.0.1", port: int = 7496,
+                   client_id: int = 19, pause: float = 11.0, verbose: bool = True):
+    """Regular-hours daily TRADES bars, one request per symbol -> data_cache/ibkr_daily/<SYM>.csv.
+    Much faster than 5-minute bars (enough for the daily swing study)."""
+    from ib_async import IB, Stock
+
+    CACHE_DAILY.mkdir(parents=True, exist_ok=True)
+    ib = IB()
+    ib.connect(host, port, clientId=client_id, readonly=True, timeout=15)
+    try:
+        for sym in symbols:
+            stk = Stock(sym, "SMART", "USD")
+            ib.qualifyContracts(stk)
+            bars = ib.reqHistoricalData(stk, "", duration, "1 day", "TRADES", useRTH=True,
+                                        formatDate=1, timeout=120)
+            df = pd.DataFrame([{"date": pd.Timestamp(b.date), "open": b.open, "high": b.high, "low": b.low,
+                                "close": b.close, "volume": b.volume} for b in bars])
+            df.to_csv(CACHE_DAILY / f"{sym}.csv", index=False)
+            if verbose:
+                print(f"{sym}: {len(df)} days" + (f" ({df['date'].iloc[0]:%Y-%m-%d} .. {df['date'].iloc[-1]:%Y-%m-%d})" if len(df) else ""))
+            ib.sleep(pause)
+    finally:
+        ib.disconnect()
+
+
+def load_daily(symbol: str) -> pd.DataFrame:
+    f = CACHE_DAILY / f"{symbol}.csv"
+    if not f.exists():
+        return pd.DataFrame()
+    df = pd.read_csv(f, parse_dates=["date"]).set_index("date").sort_index()
+    df.index = pd.to_datetime(df.index).normalize()
+    return df[~df.index.duplicated()]
+
+
 def load_bars(symbol: str, start: str | None = None, end: str | None = None) -> pd.DataFrame:
     """Read cached IBKR bars (NY-indexed OHLCV, regular hours)."""
     files = sorted((CACHE_BARS / symbol).glob("*.csv.gz"))

@@ -6,6 +6,10 @@ Rule family (classic short-term mean reversion, fixed in advance, not fitted to 
   Exit signal at close k: close > SMA(5)  (exit="sma5")   or   RSI(2) > 70  (exit="rsi70"),
                           or after max_hold days            -> sell at day k+1 OPEN
   Optional stop         : entry - stop_atr x ATR(14) (checked on daily lows; gaps fill at the open)
+  Optional earnings rule: `gap_days` = sessions whose open first reflects an earnings report
+                          (gexlab.earnings.gap_days). No entry if a gap day falls in the entry day
+                          or the next earn_skip-1 sessions; a held position is sold at the CLOSE of
+                          the session before a gap day (reason "earnings").
 One position per symbol at a time. Trades are generated per symbol; `portfolio` then decides
 which ones a $4,000 cash account could actually take (max positions, T+1 settled cash).
 """
@@ -46,9 +50,13 @@ def add_indicators(d: pd.DataFrame, trend: int = 200) -> pd.DataFrame:
 
 
 def symbol_trades(d: pd.DataFrame, entry_rsi: float = 10, exit: str = "sma5", max_hold: int = 10,
-                  stop_atr: float | None = None, trend: int = 200) -> pd.DataFrame:
-    """Per-share trades (no sizing, no costs) for one symbol's daily bars."""
+                  stop_atr: float | None = None, trend: int = 200, gap_days=None,
+                  earn_skip: int = 5) -> pd.DataFrame:
+    """Per-share trades (no sizing, no costs) for one symbol's daily bars.
+    Earnings exits are sold at the close of day k but booked with exit_date = k+1 (the gap day),
+    so a portfolio frees the slot and the cash no earlier than in reality."""
     d = add_indicators(d, trend)
+    gap = d.index.isin(pd.DatetimeIndex(sorted(gap_days))) if gap_days else np.zeros(len(d), bool)
     o, h, l, c = (d[k].to_numpy() for k in ("open", "high", "low", "close"))
     sma_t, sma5, r2, atr = (d[k].to_numpy() for k in ("sma_trend", "sma5", "rsi2", "atr"))
     idx = d.index
@@ -59,6 +67,9 @@ def symbol_trades(d: pd.DataFrame, entry_rsi: float = 10, exit: str = "sma5", ma
             i += 1
             continue
         e = i + 1  # entry day
+        if gap[e:e + earn_skip].any():
+            i += 1
+            continue
         entry = o[e]
         stop = entry - stop_atr * atr[i] if stop_atr else np.nan
         exit_px, exit_day, reason = None, None, None
@@ -66,6 +77,9 @@ def symbol_trades(d: pd.DataFrame, entry_rsi: float = 10, exit: str = "sma5", ma
         while k < n:
             if stop_atr and l[k] <= stop:  # stop during day k (gap -> open)
                 exit_px, exit_day, reason = (o[k] if o[k] < stop and k > e else stop), k, "stop"
+                break
+            if k + 1 < n and gap[k + 1]:  # earnings before tomorrow's open -> sell today's close
+                exit_px, exit_day, reason = c[k], k + 1, "earnings"
                 break
             out = (c[k] > sma5[k]) if exit == "sma5" else (r2[k] > 70)
             if out or k - e + 1 >= max_hold:

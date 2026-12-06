@@ -33,3 +33,30 @@ def test_portfolio_respects_settlement_and_slots():
     tk, eq = portfolio(tr, 1000.0, max_pos=1, costs=nocost)
     # A's sale on d[2] settles d[3]: B (same day) has no cash, C on d[3] can be taken
     assert list(tk["symbol"]) == ["A", "C"]
+
+
+def test_earnings_rule_blocks_entry_and_exits_before_report():
+    from gexlab.earnings import gap_days
+
+    up = list(np.linspace(100, 130, 210))
+    path = up + [127, 124, 121, 120, 119, 118, 117, 125, 129, 133]
+    d = _daily(path)
+    base = symbol_trades(d, entry_rsi=10, exit="sma5", trend=200)
+    assert len(base) == 1
+    e = base.iloc[0]["entry_date"]
+    # report gap 2 sessions after entry -> no entry
+    blocked = symbol_trades(d, entry_rsi=10, exit="sma5", trend=200,
+                            gap_days={d.index[d.index.get_loc(e) + 2]})
+    assert blocked.empty or (blocked["entry_date"] > d.index[d.index.get_loc(e) + 2]).all()
+    # report gap 6 sessions after entry (outside the 5-session block) -> enter, sell at the close before
+    g = d.index[d.index.get_loc(e) + 5]
+    t = symbol_trades(d, entry_rsi=10, exit="sma5", trend=200, gap_days={g})
+    assert t.iloc[0]["entry_date"] == e and t.iloc[0]["reason"] == "earnings"
+    k = d.index.get_loc(g) - 1
+    assert t.iloc[0]["exit"] == d["close"].iloc[k] and t.iloc[0]["exit_date"] == g
+    # mapping of report time to the gap session
+    tbl = pd.DataFrame({"symbol": ["X", "X", "X"], "date": pd.to_datetime(["2024-03-05", "2024-04-05", "2024-05-07"]),
+                        "time": ["time-pre-market", "time-after-hours", "time-not-supplied"]})
+    gd = gap_days(tbl, "X")
+    assert pd.Timestamp("2024-03-05") in gd and pd.Timestamp("2024-04-08") in gd
+    assert {pd.Timestamp("2024-05-07"), pd.Timestamp("2024-05-08")} <= gd
