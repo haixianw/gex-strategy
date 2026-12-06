@@ -53,6 +53,12 @@ def per_trade(t: pd.DataFrame, notional: float = 2000.0, costs: IBKRProCosts | N
             "worst%": round(net.min() * 100, 2), "hold_d": round(t["hold_days"].mean(), 1)}
 
 
+def yearly(eq: pd.Series, start_eq: float) -> dict:
+    ends = eq.groupby(eq.index.year).last()
+    base = pd.Series([start_eq] + list(ends.iloc[:-1]), index=ends.index)
+    return {f"{y}%": round((ends[y] / base[y] - 1) * 100, 1) for y in ends.index}
+
+
 def stats(tk: pd.DataFrame, eq: pd.Series, start_eq: float) -> dict:
     if tk.empty:
         return {"trades": 0}
@@ -64,7 +70,8 @@ def stats(tk: pd.DataFrame, eq: pd.Series, start_eq: float) -> dict:
             "per_year%": round(((eq.iloc[-1] / start_eq) ** (1 / yrs) - 1) * 100, 1),
             "maxDD%": round(dd * 100, 1),
             "sharpe": round(dr.mean() / dr.std() * np.sqrt(252), 2) if dr.std() > 0 else np.nan,
-            "costs$": round(tk["costs"].sum(), 0), "worst$": round(tk["pnl"].min(), 0)}
+            "costs$": round(tk["costs"].sum(), 0), "worst$": round(tk["pnl"].min(), 0),
+            **yearly(eq, start_eq)}
 
 
 def main():
