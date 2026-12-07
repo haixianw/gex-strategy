@@ -239,6 +239,9 @@ def ib_call(port: int, fn):
         ib.disconnect()
 
 
+PER_TRADE_CN = {"n": "交易笔数", "win%": "胜率%", "avg_gross%": "平均毛收益%", "avg_cost%": "平均成本%",
+                "avg_net%": "平均净收益%", "t": "t值", "avg_win%": "平均盈利%", "avg_loss%": "平均亏损%",
+                "worst%": "最差一笔%", "hold_d": "平均持有天数"}
 TYPE_CN = {"LOO": "开盘限价单", "MOO": "开盘市价单", "MOC": "收盘市价单"}
 
 
@@ -481,8 +484,9 @@ def page_symbol():
     st.caption("▲ 买入 ▼ 卖出：规则的所有信号（不代表组合一定买了，组合只持 3 只）。橙色虚线 = 财报跳空日。"
                "最下面：开盘 Net GEX（红 = 负），灰线 = 在自己过去一年里的分位。")
     if mk is not None and len(mk):
-        st.markdown("**这只股票的规则交易（扣成本后，每笔约 $2,000）**")
-        st.dataframe(pd.DataFrame([study.per_trade(mk)]), hide_index=True)
+        per = journal.account()["equity"] / daily.SLOTS
+        st.markdown(f"**这只股票按规则的每一笔交易平均下来怎么样**（扣掉 IBKR 佣金和滑点，按每笔约 ${per:,.0f} 算）")
+        st.dataframe(pd.DataFrame([study.per_trade(mk, notional=per)]).rename(columns=PER_TRADE_CN), hide_index=True)
 
 
 def page_live():
