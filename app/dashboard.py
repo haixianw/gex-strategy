@@ -188,14 +188,18 @@ def page_today():
         return
     ev = daily.read_evening(f)
     st.caption(f"信号基于 {ev['date'].max()} 收盘")
-    h = ev[ev["symbol"].isin(held)]
+    h = ev[ev["symbol"].isin(held)].reindex(
+        columns=["symbol", "date", "close", "sma5", "rsi2", "held_days", "next_earn_gap", "action"])
     st.subheader("持仓")
-    if len(h):
-        p = journal.positions().merge(h[["symbol", "close", "sma5", "rsi2", "held_days", "next_earn_gap", "action"]],
-                                      on="symbol", how="left")
+    pos = journal.positions()
+    if len(pos):
+        p = pos.merge(h, on="symbol", how="left")
+        fresh = pd.to_datetime(p["date"]) >= pd.to_datetime(p["entry_date"])  # signal row from after the buy
+        p.loc[~fresh, ["close", "held_days"]] = np.nan
         p["浮盈 $"] = ((p["close"] - p["entry_price"]) * p["shares"]).round(2)
         p["浮盈 %"] = ((p["close"] / p["entry_price"] - 1) * 100).round(2)
         p["操作"] = p["action"].fillna("").map(cn_action)
+        p.loc[~fresh, "操作"] = "今天收盘后点 ① 再判断"
         st.dataframe(p[["symbol", "entry_date", "entry_price", "shares", "close", "浮盈 $", "浮盈 %", "held_days",
                         "next_earn_gap", "操作"]], hide_index=True, use_container_width=True)
     else:
