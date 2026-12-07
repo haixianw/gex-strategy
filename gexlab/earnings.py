@@ -23,7 +23,7 @@ HEADERS = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebK
 
 
 def _fetch_day(day: pd.Timestamp, session) -> list[dict]:
-    r = session.get(URL, params={"date": day.strftime("%Y-%m-%d")}, headers=HEADERS, timeout=30)
+    r = session.get(URL, params={"date": day.strftime("%Y-%m-%d")}, headers=HEADERS, timeout=60)
     r.raise_for_status()
     data = (r.json() or {}).get("data") or {}
     rows = data.get("rows") or []
@@ -40,24 +40,30 @@ def download_calendar(start: str, end: str, pause: float = 0.4, verbose: bool = 
     days_dir.mkdir(parents=True, exist_ok=True)
     today = pd.Timestamp.now().normalize()
     s = requests.Session()
+    failed = []
     for i, d in enumerate(pd.bdate_range(start, end)):
         f = days_dir / f"{d:%Y-%m-%d}.json"
         if f.exists() and d < today - pd.Timedelta(days=3):  # recent / future days are refreshed
             continue
-        for attempt in range(4):
+        rows = None
+        for attempt in range(5):
             try:
                 rows = _fetch_day(d, s)
                 break
             except Exception as e:  # noqa: BLE001
-                if attempt == 3:
-                    raise
                 if verbose:
-                    print(f"{d:%Y-%m-%d}: {e}; retrying ...")
-                time.sleep(5 * (attempt + 1))
+                    print(f"{d:%Y-%m-%d}: {type(e).__name__}; retry {attempt + 1}/5 ...")
+                time.sleep(10 * (attempt + 1))
+                s = requests.Session()
+        if rows is None:  # give up on this day for now; a re-run fetches it again
+            failed.append(f"{d:%Y-%m-%d}")
+            continue
         f.write_text(json.dumps(rows))
         if verbose and (i % 20 == 0 or len(rows)):
             print(f"{d:%Y-%m-%d}: {len(rows)} reports")
         time.sleep(pause)
+    if failed:
+        print(f"\n{len(failed)} days could not be fetched (re-run the script to retry): {' '.join(failed)}")
     return build_table()
 
 
