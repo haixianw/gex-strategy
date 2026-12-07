@@ -119,7 +119,7 @@ def morning(ev: pd.DataFrame, date: str | None = None, slots: int = SLOTS, equit
             c.iloc[i, c.columns.get_loc("alloc")] = round(alloc, 2)
             left -= sh * px
             taken += 1
-    c.attrs.update({"equity": equity, "cash": cash, "per_position": per})
+    c.attrs.update({"equity": equity, "cash": cash, "per_position": per, "run_date": date})
     if log:
         journal.LIVE.mkdir(parents=True, exist_ok=True)
         out = c.assign(run_date=date, free_slots=free, used_gex=use_gex)[

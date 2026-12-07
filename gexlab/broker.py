@@ -18,11 +18,13 @@ socket port 7497 (paper) / 7496 (live).
 """
 from __future__ import annotations
 
+import numpy as np
 import pandas as pd
 
 from . import journal
 
 TAG = "gexswing"
+NY = "America/New_York"
 PAPER, LIVE = 7497, 7496
 MAX_ORDERS_PER_DAY = 8
 
@@ -49,15 +51,50 @@ def build_plan(ev: pd.DataFrame, picks: pd.DataFrame, max_gap: float = 0.02) -> 
             if qty > 0:
                 rows.append({"action": "BUY", "symbol": r["symbol"], "qty": qty, "type": "LOO", "limit": limit,
                              "est_value": round(qty * limit, 2), "why": f"rank score {r['score']}"})
-    return pd.DataFrame(rows, columns=["action", "symbol", "qty", "type", "limit", "est_value", "why"])
+    plan = pd.DataFrame(rows, columns=["action", "symbol", "qty", "type", "limit", "est_value", "why"])
+    plan.attrs["signal_date"] = str(ev["date"].max()) if len(ev) and "date" in ev else None
+    plan.attrs["picks_date"] = picks.attrs.get("run_date") if len(picks) else None
+    return plan
+
+
+def _et_now(now=None) -> pd.Timestamp:
+    now = pd.Timestamp.now(tz=NY) if now is None else pd.Timestamp(now)
+    return now.tz_localize(NY) if now.tzinfo is None else now.tz_convert(NY)
+
+
+def timing_problems(plan: pd.DataFrame, now=None) -> list[str]:
+    """Opening orders only 04:00-09:28 ET on the day after the signal close; MOC only until 15:45 ET."""
+    now = _et_now(now)
+    today = pd.Timestamp(now.date())
+    mins = now.hour * 60 + now.minute
+    out = []
+    if now.weekday() >= 5:
+        out.append("today is a weekend")
+    opg = plan["type"].isin(["LOO", "MOO"]).any()
+    if opg and not (4 * 60 <= mins < 9 * 60 + 28):
+        out.append(f"opening orders (LOO/MOO) can only be sent 04:00-09:28 ET; it is {now:%H:%M} ET")
+    if (plan["type"] == "MOC").any() and mins >= 15 * 60 + 45:
+        out.append(f"MOC orders must be sent before 15:45 ET; it is {now:%H:%M} ET")
+    sig = plan.attrs.get("signal_date")
+    if sig:
+        gap = int(np.busday_count(pd.Timestamp(sig).date(), today.date()))
+        if gap < 1 or gap > 2:
+            out.append(f"signals are from the close of {sig}, not the last session before today (run step 1 again)")
+    if (plan["action"] == "BUY").any() and plan.attrs.get("picks_date") != today.strftime("%Y%m%d"):
+        out.append("the BUY ranking is not from this morning (run step 2 again)")
+    return out
 
 
 def check(plan: pd.DataFrame, ib_settled_cash: float | None = None, ib_positions: dict | None = None,
-          open_tagged: set | None = None) -> list[str]:
-    """Hard checks. An empty list means the plan may be sent."""
+          open_tagged: set | None = None, unsynced: set | None = None, now=None) -> list[str]:
+    """Hard checks. An empty list means the plan may be sent. `now=False` skips the clock checks (tests)."""
     problems = []
     if plan.empty:
         return ["nothing to send"]
+    if now is not False:
+        problems += timing_problems(plan, now)
+    if unsynced:
+        problems.append(f"strategy fills not yet in the journal ({', '.join(sorted(unsynced))}): click sync first")
     acct = journal.account()
     buys = plan[plan["action"] == "BUY"]
     need = float(buys["est_value"].sum())
@@ -124,7 +161,21 @@ def account_state(ib) -> dict:
             pos[p.contract.symbol] = pos.get(p.contract.symbol, 0) + int(p.position)
     ib.reqAllOpenOrders()
     tagged = {t.contract.symbol for t in ib.openTrades() if getattr(t.order, "orderRef", "") == TAG}
-    return {"settled_cash": settled, "positions": pos, "open_tagged": tagged, "account": ib.managedAccounts()}
+    done = _synced()
+    unsynced = {f.contract.symbol for f in _tagged_fills(ib) if str(f.execution.permId) not in done}
+    return {"settled_cash": settled, "positions": pos, "open_tagged": tagged, "unsynced": unsynced,
+            "account": ib.managedAccounts()}
+
+
+def _synced() -> set:
+    f = journal.LIVE / "synced_orders.txt"
+    return set(f.read_text().split()) if f.exists() else set()
+
+
+def _tagged_fills(ib) -> list:
+    from ib_async import ExecutionFilter
+
+    return [f for f in ib.reqExecutions(ExecutionFilter()) if f.execution.orderRef == TAG]
 
 
 def _order(r):
@@ -144,14 +195,18 @@ def submit(ib, plan: pd.DataFrame) -> list[dict]:
     from ib_async import Stock
 
     st = account_state(ib)
-    problems = check(plan, st["settled_cash"], st["positions"], st["open_tagged"])
+    problems = check(plan, st["settled_cash"], st["positions"], st["open_tagged"], st["unsynced"])
     if problems:
         raise RuntimeError("; ".join(problems))
+    contracts = {}
+    for s in plan["symbol"]:  # qualify everything first so a bad symbol sends nothing
+        c = Stock(s, "SMART", "USD")
+        if not ib.qualifyContracts(c) or not c.conId:
+            raise RuntimeError(f"IBKR does not know {s}; nothing was sent")
+        contracts[s] = c
     out = []
     for _, r in plan.iterrows():
-        c = Stock(r["symbol"], "SMART", "USD")
-        ib.qualifyContracts(c)
-        t = ib.placeOrder(c, _order(r))
+        t = ib.placeOrder(contracts[r["symbol"]], _order(r))
         ib.sleep(0.5)
         out.append({"symbol": r["symbol"], "action": r["action"], "qty": r["qty"], "type": r["type"],
                     "status": t.orderStatus.status, "orderId": t.order.orderId})
@@ -173,33 +228,45 @@ def cancel_open(ib) -> int:
 
 
 def sync_fills(ib) -> list[str]:
-    """Write today's filled strategy orders into the journal (buys -> positions, sells -> closed).
-    Fills are grouped per order; already-synced orders are remembered in synced_orders.txt."""
-    from ib_async import ExecutionFilter
-
+    """Write filled strategy orders into the journal (buys -> positions, sells -> closed).
+    TWS only reports executions of the CURRENT day, so sync the same day (step 1 does it after the close).
+    Fills are grouped per order; synced orders are remembered in synced_orders.txt."""
     done_f = journal.LIVE / "synced_orders.txt"
-    done = set(done_f.read_text().split()) if done_f.exists() else set()
-    fills = [f for f in ib.reqExecutions(ExecutionFilter()) if f.execution.orderRef == TAG]
+    done = _synced()
     groups = {}
-    for f in fills:
+    for f in _tagged_fills(ib):
         k = str(f.execution.permId)
         g = groups.setdefault(k, {"symbol": f.contract.symbol, "side": f.execution.side, "shares": 0.0, "value": 0.0,
                                   "time": f.execution.time})
         g["shares"] += f.execution.shares
         g["value"] += f.execution.shares * f.execution.price
     msgs = []
-    for k, g in groups.items():
+    journal.LIVE.mkdir(parents=True, exist_ok=True)
+    for k, g in sorted(groups.items(), key=lambda kv: (kv[1]["side"] != "SLD", str(kv[1]["time"]))):
         if k in done or g["shares"] <= 0:
             continue
         px = g["value"] / g["shares"]
-        day = pd.Timestamp(g["time"]).tz_convert("America/New_York").date()
-        if g["side"] == "BOT":
-            journal.add_position(g["symbol"], day, round(px, 4), int(g["shares"]), "IBKR auto")
-            msgs.append(f"bought {int(g['shares'])} {g['symbol']} @ {px:.2f}")
-        else:
-            r = journal.close_position(g["symbol"], day, round(px, 4), "IBKR auto")
-            msgs.append(f"sold {g['symbol']} @ {px:.2f}, P&L ${r['pnl']:,.2f}")
+        t = pd.Timestamp(g["time"])
+        day = (t.tz_localize("UTC") if t.tzinfo is None else t).tz_convert(NY).date()
+        sym, sh = g["symbol"], int(round(g["shares"]))
+        pos = journal.positions()
+        try:
+            if g["side"] == "BOT":
+                journal.add_position(sym, day, round(px, 4), sh, "IBKR auto")
+                msgs.append(f"bought {sh} {sym} @ {px:.2f}")
+            else:
+                have = pos.loc[pos["symbol"] == sym, "shares"]
+                if have.empty:
+                    msgs.append(f"WARNING: sold {sh} {sym} but the journal does not hold it; check by hand")
+                elif int(have.iloc[0]) != sh:
+                    msgs.append(f"WARNING: sold {sh} {sym} but the journal holds {int(have.iloc[0])}; "
+                                "partial fill? not recorded, check TWS")
+                    continue  # not marked done: retried on the next sync
+                else:
+                    r = journal.close_position(sym, day, round(px, 4), "IBKR auto")
+                    msgs.append(f"sold {sh} {sym} @ {px:.2f}, P&L ${r['pnl']:,.2f}")
+        except ValueError as e:
+            msgs.append(f"WARNING: {sym}: {e}")
         done.add(k)
-    journal.LIVE.mkdir(parents=True, exist_ok=True)
-    done_f.write_text("\n".join(sorted(done)))
+        done_f.write_text("\n".join(sorted(done)))  # saved after every order
     return msgs

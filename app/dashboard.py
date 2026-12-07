@@ -156,6 +156,13 @@ def page_today():
     with c1:
         st.subheader("① 收盘后（16:15–21:00）")
         if st.button("更新日线并生成信号", type="primary", use_container_width=True):
+            port = broker.LIVE if str(st.session_state.get("ib_acct", "")).startswith("真实") else broker.PAPER
+            try:  # today's fills first, otherwise new positions get no sell signal (TWS keeps only today's fills)
+                msgs = ib_call(port, broker.sync_fills)
+                st.info("已同步 IBKR 成交：" + ("；".join(msgs) if msgs else "没有新的成交"))
+                held = journal.held()
+            except Exception as e:  # noqa: BLE001
+                st.warning(f"没连上 TWS（端口 {port}），没有同步今天的成交。如果今天有成交，请打开 TWS 后再点一次：{e}")
             with st.spinner("下载 99 只股票的日线（约 1 分钟）…"):
                 ev = daily.evening(ALL, held, refresh=True)
             journal.LIVE.mkdir(parents=True, exist_ok=True)
@@ -252,21 +259,23 @@ def order_panel(ev: pd.DataFrame):
         st.dataframe(show[["方向", "代码", "股数", "单型", "限价", "最多花费/预计金额 $", "原因"]], hide_index=True,
                      use_container_width=True)
     c1, c2 = st.columns([1, 2])
-    acct_type = c1.radio("账户", ["模拟账户（7497）", "真实账户（7496）"], index=0)
+    acct_type = c1.radio("账户", ["模拟账户（7497）", "真实账户（7496）"], index=0, key="ib_acct")
     port = broker.PAPER if acct_type.startswith("模拟") else broker.LIVE
     live_ok = port == broker.PAPER or c2.checkbox("我确认要用真实账户下单")
     b = st.columns(4)
     if b[0].button("连接并检查", use_container_width=True):
         try:
             stt = ib_call(port, broker.account_state)
-            probs = broker.check(plan, stt["settled_cash"], stt["positions"], stt["open_tagged"]) if len(plan) else []
+            probs = broker.check(plan, stt["settled_cash"], stt["positions"], stt["open_tagged"],
+                                 stt["unsynced"]) if len(plan) else []
             st.session_state["ib_check"] = (port, stt, probs)
         except Exception as e:  # noqa: BLE001
             st.error(f"连不上 TWS（开着吗？API 打开了吗？端口 {port}）：{e}")
     if "ib_check" in st.session_state and st.session_state["ib_check"][0] == port:
         _, stt, probs = st.session_state["ib_check"]
         st.write(f"IBKR 账户 {', '.join(stt['account'])}：已结算现金 ${stt['settled_cash'] or 0:,.0f}；"
-                 f"未成交的策略订单：{', '.join(sorted(stt['open_tagged'])) or '无'}")
+                 f"未成交的策略订单：{', '.join(sorted(stt['open_tagged'])) or '无'}；"
+                 f"还没同步的成交：{', '.join(sorted(stt['unsynced'])) or '无'}")
         for p in probs:
             st.error(p)
         if len(plan) and not probs:
