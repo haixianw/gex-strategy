@@ -11,6 +11,7 @@ from .costs import IBKRProCosts
 from .store import LIVE
 
 POS = LIVE / "positions.csv"
+SETTINGS = LIVE / "settings.json"
 CLOSED = LIVE / "closed.csv"
 PICKS = LIVE / "swing_picks.csv"
 POS_COLS = ["symbol", "entry_date", "entry_price", "shares", "note"]
@@ -78,6 +79,37 @@ def close_position(symbol: str, exit_date, exit_price: float, reason: str = "", 
     _write(pd.concat([c, pd.DataFrame([row])], ignore_index=True) if len(c) else pd.DataFrame([row]), CLOSED)
     _write(p[~m], POS)
     return row
+
+
+def capital() -> float:
+    """Net money you put in (start + deposits - withdrawals). Default 4000."""
+    import json
+    try:
+        return float(json.loads(SETTINGS.read_text()).get("capital", 4000.0))
+    except (FileNotFoundError, ValueError):
+        return 4000.0
+
+
+def set_capital(value: float) -> None:
+    import json
+    LIVE.mkdir(parents=True, exist_ok=True)
+    SETTINGS.write_text(json.dumps({"capital": float(value)}))
+
+
+def account(today=None) -> dict:
+    """Account as the backtest sizes it: equity = capital + realized P&L (open positions at cost);
+    cash = equity - cost of open positions - sale proceeds not settled yet (T+1)."""
+    today = pd.Timestamp(today or pd.Timestamp.now(tz="America/New_York").date())
+    c, p = closed(), positions()
+    equity = capital() + (float(c["pnl"].sum()) if len(c) else 0.0)
+    open_cost = float((p["entry_price"] * p["shares"]).sum()) if len(p) else 0.0
+    unsettled = 0.0
+    if len(c):
+        settle = pd.to_datetime(c["exit_date"]) + pd.offsets.BDay(1)
+        m = settle > today
+        unsettled = float((c.loc[m, "exit_price"] * c.loc[m, "shares"]).sum())
+    return {"capital": capital(), "equity": round(equity, 2), "open_cost": round(open_cost, 2),
+            "unsettled": round(unsettled, 2), "cash": round(equity - open_cost - unsettled, 2)}
 
 
 def picks() -> pd.DataFrame:

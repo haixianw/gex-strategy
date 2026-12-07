@@ -197,8 +197,9 @@ def page_today():
     st.subheader("候选")
     if "picks" in st.session_state:
         c, free, used = st.session_state["picks"]
-        st.write(f"开盘空余仓位：**{free}**　（每只约 ${daily.EQUITY / daily.SLOTS:,.0f}，用接近开盘价的限价单；"
-                 f"现金账户只用已结算资金）" + ("" if used else "　⚠️ 未使用 GEX"))
+        at = c.attrs if len(c) else {}
+        st.write(f"开盘空余仓位：**{free}**　账户 ${at.get('equity', 0):,.0f}，可用已结算现金 ${at.get('cash', 0):,.0f}，"
+                 f"每只约 ${at.get('per_position', 0):,.0f}（用接近开盘价的限价单）" + ("" if used else "　⚠️ 未使用 GEX"))
         if len(c):
             show = c[["pick", "symbol", "score", "gex_pct", "gex_$B", "trend_pct", "rsi2", "close", "shares",
                       "next_earn_gap"]].rename(columns={"pick": "操作", "score": "综合分(低=好)", "gex_pct": "GEX分位",
@@ -225,6 +226,18 @@ def page_today():
 def page_positions():
     st.header("持仓与记录")
     p = journal.positions()
+    acct = journal.account()
+    a = st.columns(4)
+    a[0].metric("账户（本金 + 已实现盈亏）", f"${acct['equity']:,.0f}")
+    a[1].metric("持仓成本", f"${acct['open_cost']:,.0f}")
+    a[2].metric("未结算（T+1）", f"${acct['unsettled']:,.0f}")
+    a[3].metric("可用已结算现金", f"${acct['cash']:,.0f}")
+    with st.expander("本金设置（入金 / 出金后改这里）"):
+        cap = st.number_input("本金 = 初始资金 + 入金 − 出金", min_value=0.0, value=journal.capital(), step=100.0)
+        if st.button("保存本金"):
+            journal.set_capital(cap)
+            st.rerun()
+        st.caption(f"每只仓位 = 账户 ÷ {daily.SLOTS}，赚了会变大、亏了会变小，跟回测一样；同时不超过可用的已结算现金。")
     tab1, tab2, tab3 = st.tabs(["当前持仓", "已平仓", "每日选股记录"])
     with tab1:
         if len(p):

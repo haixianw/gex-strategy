@@ -20,7 +20,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--held", nargs="*", default=None, help="SYMBOL:YYYY-MM-DD (default: positions.csv)")
     ap.add_argument("--slots", type=int, default=daily.SLOTS)
-    ap.add_argument("--equity", type=float, default=daily.EQUITY)
+    ap.add_argument("--equity", type=float, default=None, help="default: capital + realized P&L from the journal")
     ap.add_argument("--no-gex", action="store_true")
     ap.add_argument("--no-refresh", action="store_true", help="use cached bars")
     a = ap.parse_args()
@@ -40,7 +40,8 @@ def main():
     print("\n== candidates ranked (score 0 = best) ==")
     print(c[["pick", "symbol", "score", "gex_pct", "gex_$B", "trend_pct", "rsi2", "close", "shares",
              "next_earn_gap"]].to_string(index=False))
-    print(f"\n~${a.equity / a.slots:,.0f} per position; limit order near the open; only settled cash (T+1).")
+    print(f"\naccount ${c.attrs['equity']:,.0f}, settled cash ${c.attrs['cash']:,.0f} -> "
+          f"~${c.attrs['per_position']:,.0f} per position; limit order near the open.")
 
 
 if __name__ == "__main__":

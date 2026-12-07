@@ -15,7 +15,6 @@ from .swing_live import closed_sessions, evaluate, rank_candidates
 from .universe import ALL, group_of
 
 SLOTS = 3
-EQUITY = 4000.0
 
 
 def read_evening(f=None) -> pd.DataFrame:
@@ -78,9 +77,11 @@ def open_gex(symbol: str, date: str) -> tuple[float, float]:
     return r["net_gex"] / 1e9, pct
 
 
-def morning(ev: pd.DataFrame, date: str | None = None, slots: int = SLOTS, equity: float = EQUITY,
+def morning(ev: pd.DataFrame, date: str | None = None, slots: int = SLOTS, equity: float | None = None,
             use_gex: bool = True, held: dict | None = None, log: bool = True) -> tuple[pd.DataFrame, int]:
-    """Rank the BUY candidates of `ev` (output of evening). Returns (ranked candidates, free slots)."""
+    """Rank the BUY candidates of `ev` (output of evening). Returns (ranked candidates, free slots).
+    Size like the backtest: each position = equity / slots, capped by settled cash left
+    (equity and cash from journal.account() unless `equity` is given)."""
     date = date or pd.Timestamp.now(tz="America/New_York").strftime("%Y%m%d")
     held = journal.held() if held is None else held
     h = ev[ev["symbol"].isin(held)] if len(ev) else ev
@@ -96,9 +97,26 @@ def morning(ev: pd.DataFrame, date: str | None = None, slots: int = SLOTS, equit
     else:
         c["gex_$B"], c["gex_pct"] = np.nan, np.nan
     c = rank_candidates(c)
-    c["shares"] = (equity / slots // c["close"]).astype(int)
+    acct = journal.account()
+    if equity is None:
+        equity, cash = acct["equity"], acct["cash"]
+    else:
+        cash = equity - acct["open_cost"] - acct["unsettled"]
+    per = equity / slots
     c["pick"] = ""
-    c.iloc[:free, c.columns.get_loc("pick")] = "BUY"
+    c["shares"] = (per // c["close"]).astype(int)
+    left, taken = cash, 0
+    for i in range(len(c)):  # same as the backtest: skip what the cash cannot buy (< $300), try the next
+        if taken >= free:
+            break
+        px = float(c["close"].iloc[i])
+        sh = int(min(per, max(left, 0)) // px)
+        c.iloc[i, c.columns.get_loc("shares")] = sh
+        if sh > 0 and sh * px >= 300:
+            c.iloc[i, c.columns.get_loc("pick")] = "BUY"
+            left -= sh * px
+            taken += 1
+    c.attrs.update({"equity": equity, "cash": cash, "per_position": per})
     if log:
         journal.LIVE.mkdir(parents=True, exist_ok=True)
         out = c.assign(run_date=date, free_slots=free, used_gex=use_gex)[
