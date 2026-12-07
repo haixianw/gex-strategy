@@ -96,9 +96,18 @@ def connect(port: int = PAPER, client_id: int = 31, host: str = "127.0.0.1"):
         asyncio.get_event_loop()
     except RuntimeError:
         asyncio.set_event_loop(asyncio.new_event_loop())
-    ib = IB()
-    ib.connect(host, port, clientId=client_id, readonly=False, timeout=15)
-    return ib
+    last = None
+    for cid in range(client_id, client_id + 6):  # Error 326: client id still in use (e.g. an old session) -> try the next
+        ib = IB()
+        try:
+            ib.connect(host, port, clientId=cid, readonly=False, timeout=15)
+            return ib
+        except Exception as e:  # noqa: BLE001
+            ib.disconnect()
+            last = e
+            if "326" not in str(e) and "already in use" not in str(e) and "已被使用" not in str(e):
+                raise
+    raise last
 
 
 def account_state(ib) -> dict:
