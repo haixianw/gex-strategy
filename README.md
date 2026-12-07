@@ -32,6 +32,7 @@ streamlit run app/dashboard.py
 | 页面 | 内容 |
 |---|---|
 | 今日 | ① 收盘后：更新日线并生成信号；② 早上：读取开盘 GEX 并排名，标出要买的股票和股数。附候选股走势图 |
+| 盘中 | 5 分钟实时 K 线（Yahoo）+ Gamma Flip / Call Wall / Put Wall 随时间的变化 + 各行权价 GEX。Theta Terminal 连着时可以点「立即计算」，或者打开「每 30 分钟自动计算」（只在页面开着、9:30–16:00 时算）；没连就只显示 K 线 |
 | 持仓与记录 | 记录买入和卖出、浮动盈亏、已平仓统计、累计盈亏曲线、每天的选股记录 |
 | 回测 | 自己调股票池、开始日期、仓位数、选股方式、是否避开财报；看净值（对比 SPY 和随机选股区间）、每年收益、回撤；点任意一笔交易看K线 |
 | 个股 | K线 + SMA200/SMA5 + RSI(2) + 每日 Net GEX 和分位 + 财报日 + 历史买卖点 |
@@ -64,6 +65,7 @@ app/dashboard.py      平台
 gexlab/swing.py       规则交易和 4000 美元现金账户模拟
 gexlab/study.py       回测：生成交易、排名、对比随机
 gexlab/daily.py       每天的两步：收盘后出信号，早上排名
+gexlab/intraday.py    盘中 GEX 位（今天的未平仓量 + 最新 IV，按现价重算）
 gexlab/swing_live.py  单只股票的信号判断、候选排名
 gexlab/journal.py     持仓和交易记录
 gexlab/earnings.py    财报日期

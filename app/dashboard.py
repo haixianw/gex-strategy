@@ -15,7 +15,7 @@ import streamlit as st
 from plotly.subplots import make_subplots
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from gexlab import daily, earnings, journal, store, study  # noqa: E402
+from gexlab import daily, earnings, intraday, journal, store, study  # noqa: E402
 from gexlab.swing import add_indicators  # noqa: E402
 from gexlab.universe import ALL, BROAD, ETFS, HOT  # noqa: E402
 
@@ -390,6 +390,99 @@ def page_symbol():
         st.dataframe(pd.DataFrame([study.per_trade(mk)]), hide_index=True)
 
 
+def page_live():
+    st.header("盘中")
+    pool = list(journal.held())
+    f = journal.LIVE / "evening.csv"
+    if f.exists():
+        ev = pd.read_csv(f)
+        pool += list(ev.loc[ev["action"] == "BUY at open", "symbol"])
+    pool = list(dict.fromkeys(pool + ["SPY", "QQQ"] + ALL))
+    c1, c2, c3 = st.columns([2, 1, 1])
+    sym = c1.selectbox("股票（持仓和今天的候选排在前面）", pool)
+    days = c2.selectbox("显示天数", [1, 2, 5], index=0)
+    extended = c3.toggle("含盘前盘后", value=False)
+    conn = intraday.theta_connected()
+    if conn:
+        st.success("Theta Terminal 已连接：可以计算 Gamma Flip / Call Wall / Put Wall")
+    else:
+        st.warning("Theta Terminal 没有连接：只显示 K 线，不计算 GEX。打开 Theta Terminal 后刷新页面。")
+    b1, b2, b3 = st.columns(3)
+    now_btn = b1.button("立即计算 GEX", type="primary", disabled=not conn, use_container_width=True)
+    auto_gex = b2.toggle("盘中每 30 分钟自动计算", value=False, disabled=not conn)
+    auto_k = b3.toggle("K 线每分钟刷新", value=True)
+    if now_btn:
+        try:
+            bars = intraday.live_bars(sym, 1, extended)
+            with st.spinner(f"计算 {sym} 的 GEX（大的期权链可能要 1 分钟）…"):
+                intraday.snapshot(sym, spot=float(bars["close"].iloc[-1]) if len(bars) else None)
+        except Exception as e:  # noqa: BLE001
+            st.error(f"计算失败：{e}")
+    st.caption("K 线来自 Yahoo（免费，接近实时，可能慢几十秒）。GEX：今天的未平仓量 + 最新隐含波动率，"
+               "按当前价格重算；自动计算只在页面开着、且在 9:30–16:00 之间进行。")
+
+    @st.fragment(run_every="60s" if (auto_k or auto_gex) else None)
+    def panel():
+        try:
+            bars = intraday.live_bars(sym, days, extended)
+        except Exception as e:  # noqa: BLE001
+            st.error(f"取 K 线失败：{e}")
+            return
+        if bars.empty:
+            st.write("没有 K 线数据。")
+            return
+        if auto_gex and conn and intraday.market_open() and intraday.due(sym, 30):
+            try:
+                intraday.snapshot(sym, spot=float(bars["close"].iloc[-1]))
+            except Exception as e:  # noqa: BLE001
+                st.warning(f"自动计算失败：{e}")
+        h = intraday.history(sym)
+        last = h.iloc[-1] if len(h) else None
+        m = st.columns(6)
+        m[0].metric("最新价", f"{bars['close'].iloc[-1]:.2f}", f"{bars.index[-1]:%H:%M}", delta_color="off")
+        if last is not None:
+            ng = last["net_gex"] / 1e9
+            m[1].metric("Net GEX", f"{ng:+.2f} $B", "负：波动放大" if ng < 0 else "正：波动收敛", delta_color="off")
+            m[2].metric("Gamma Flip", f"{last['gamma_flip']:.2f}" if pd.notna(last["gamma_flip"]) else "无")
+            m[3].metric("Call Wall", f"{last['call_wall']:.2f}" if pd.notna(last["call_wall"]) else "无")
+            m[4].metric("Put Wall", f"{last['put_wall']:.2f}" if pd.notna(last["put_wall"]) else "无")
+            m[5].metric("GEX 更新于", f"{last['asof']:%H:%M}", str(last["iv_source"]).replace("today", "今天的 IV")
+                        .replace("close", "IV 用收盘"), delta_color="off")
+        left, right = st.columns([3, 1])
+        fig = go.Figure(go.Candlestick(x=bars.index, open=bars["open"], high=bars["high"], low=bars["low"],
+                                       close=bars["close"], name=sym, increasing_line_color=UP,
+                                       decreasing_line_color=DOWN))
+        if len(h):
+            end = bars.index[-1]
+            for col, name, color in (("call_wall", "Call Wall", UP), ("put_wall", "Put Wall", DOWN),
+                                     ("gamma_flip", "Gamma Flip", "#ff9800")):
+                y = h[col]
+                if y.notna().any():
+                    xs = list(h["asof"]) + [end]
+                    ys = list(y) + [y.iloc[-1]]
+                    fig.add_trace(go.Scatter(x=xs, y=ys, name=name, mode="lines", line_shape="hv",
+                                             line=dict(color=color, width=2, dash="dash" if col == "gamma_flip" else "solid")))
+        fig.update_layout(height=560, xaxis_rangeslider_visible=False, margin=dict(l=10, r=10, t=30, b=10),
+                          legend=dict(orientation="h", y=1.06, x=0), hovermode="x unified",
+                          xaxis=dict(rangebreaks=[dict(bounds=["sat", "mon"])] +
+                                     ([] if extended else [dict(bounds=[16.01, 9.5], pattern="hour")])))
+        left.plotly_chart(fig, use_container_width=True, key=f"live_{sym}")
+        k = intraday.latest_strikes(sym)
+        if len(k):
+            spot = float(bars["close"].iloc[-1])
+            k = k[(k["strike"] > spot * 0.9) & (k["strike"] < spot * 1.1)]
+            sf = go.Figure([go.Bar(y=k["strike"], x=k["call_gex"] / 1e6, orientation="h", name="Call", marker_color=UP),
+                            go.Bar(y=k["strike"], x=k["put_gex"] / 1e6, orientation="h", name="Put", marker_color=DOWN)])
+            sf.add_hline(y=spot, line=dict(color="#2962ff", width=1.5), annotation_text="现价")
+            sf.update_layout(height=560, barmode="relative", title="各行权价 GEX ($M)",
+                             margin=dict(l=10, r=10, t=40, b=10), legend=dict(orientation="h", y=-0.05))
+            right.plotly_chart(sf, use_container_width=True, key=f"strikes_{sym}")
+        else:
+            right.info("还没算过今天的 GEX。")
+
+    panel()
+
+
 def page_data():
     st.header("数据")
     fr = store.freshness(ALL)
@@ -422,7 +515,7 @@ def page_data():
     st.dataframe(fr, hide_index=True, use_container_width=True, height=500)
 
 
-PAGES = {"今日": page_today, "持仓与记录": page_positions, "回测": page_backtest, "个股": page_symbol, "数据": page_data}
+PAGES = {"今日": page_today, "盘中": page_live, "持仓与记录": page_positions, "回测": page_backtest, "个股": page_symbol, "数据": page_data}
 with st.sidebar:
     st.title("📈 GEX 波段")
     page = st.radio("页面", list(PAGES), label_visibility="collapsed")
