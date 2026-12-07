@@ -15,7 +15,7 @@ import streamlit as st
 from plotly.subplots import make_subplots
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from gexlab import daily, earnings, intraday, journal, store, study  # noqa: E402
+from gexlab import broker, daily, earnings, intraday, journal, store, study  # noqa: E402
 from gexlab.swing import add_indicators  # noqa: E402
 from gexlab.universe import ALL, BROAD, ETFS, HOT  # noqa: E402
 
@@ -215,12 +215,85 @@ def page_today():
         else:
             st.write("今天没有买入候选。")
             c = pd.DataFrame()
+    order_panel(ev)
     syms = list(c["symbol"]) if len(c) else []
     for s in syms[:8]:
         with st.expander(f"{s} 走势（近 9 个月）"):
             fig = price_chart(s, start=pd.Timestamp.now() - pd.Timedelta(days=270), height=520)
             if fig:
                 st.plotly_chart(fig, use_container_width=True, key=f"today_{s}")
+
+
+def ib_call(port: int, fn):
+    ib = broker.connect(port)
+    try:
+        return fn(ib)
+    finally:
+        ib.disconnect()
+
+
+TYPE_CN = {"LOO": "开盘限价单", "MOO": "开盘市价单", "MOC": "收盘市价单"}
+
+
+def order_panel(ev: pd.DataFrame):
+    st.subheader("③ IBKR 下单（开盘单要在 9:28 前发出）")
+    picks = st.session_state["picks"][0] if "picks" in st.session_state else pd.DataFrame()
+    plan = broker.build_plan(ev, picks)
+    acct = journal.account()
+    st.caption(f"策略额度：本金 ${acct['capital']:,.0f} + 已实现盈亏 = **${acct['equity']:,.0f}**，"
+               f"可用已结算现金 **${acct['cash']:,.0f}**。买单是开盘限价单，限价 = 昨收 × 1.02，"
+               "股数按限价算，所以就算高开也不会超出额度（高开超过 2% 就不成交）。")
+    if plan.empty:
+        st.write("今天没有要发的订单。" + ("" if "picks" in st.session_state else "（早上先点 ② 排名）"))
+    else:
+        show = plan.assign(单型=plan["type"].map(TYPE_CN)).rename(
+            columns={"action": "方向", "symbol": "代码", "qty": "股数", "limit": "限价", "est_value": "最多花费/预计金额 $",
+                     "why": "原因"})
+        st.dataframe(show[["方向", "代码", "股数", "单型", "限价", "最多花费/预计金额 $", "原因"]], hide_index=True,
+                     use_container_width=True)
+    c1, c2 = st.columns([1, 2])
+    acct_type = c1.radio("账户", ["模拟账户（7497）", "真实账户（7496）"], index=0)
+    port = broker.PAPER if acct_type.startswith("模拟") else broker.LIVE
+    live_ok = port == broker.PAPER or c2.checkbox("我确认要用真实账户下单")
+    b = st.columns(4)
+    if b[0].button("连接并检查", use_container_width=True):
+        try:
+            stt = ib_call(port, broker.account_state)
+            probs = broker.check(plan, stt["settled_cash"], stt["positions"], stt["open_tagged"]) if len(plan) else []
+            st.session_state["ib_check"] = (port, stt, probs)
+        except Exception as e:  # noqa: BLE001
+            st.error(f"连不上 TWS（开着吗？API 打开了吗？端口 {port}）：{e}")
+    if "ib_check" in st.session_state and st.session_state["ib_check"][0] == port:
+        _, stt, probs = st.session_state["ib_check"]
+        st.write(f"IBKR 账户 {', '.join(stt['account'])}：已结算现金 ${stt['settled_cash'] or 0:,.0f}；"
+                 f"未成交的策略订单：{', '.join(sorted(stt['open_tagged'])) or '无'}")
+        for p in probs:
+            st.error(p)
+        if len(plan) and not probs:
+            st.success("检查通过")
+    ok = len(plan) > 0 and live_ok and "ib_check" in st.session_state and st.session_state["ib_check"][0] == port \
+        and not st.session_state["ib_check"][2]
+    confirm = st.checkbox("我已核对上面的订单", disabled=not ok)
+    if b[1].button("发送订单", type="primary", disabled=not (ok and confirm), use_container_width=True):
+        try:
+            res = ib_call(port, lambda ib: broker.submit(ib, plan))
+            st.success("已发送：" + "；".join(f"{r['action']} {r['qty']} {r['symbol']}（{r['status']}）" for r in res))
+            st.session_state.pop("ib_check", None)
+        except Exception as e:  # noqa: BLE001
+            st.error(f"没有发送：{e}")
+    if b[2].button("同步今天的成交到记录", use_container_width=True, disabled=not live_ok):
+        try:
+            msgs = ib_call(port, broker.sync_fills)
+            st.success("；".join(msgs) if msgs else "没有新的成交")
+        except Exception as e:  # noqa: BLE001
+            st.error(f"同步失败：{e}")
+    if b[3].button("取消所有未成交的策略订单", use_container_width=True, disabled=not live_ok):
+        try:
+            n = ib_call(port, broker.cancel_open)
+            st.success(f"已取消 {n} 个订单")
+        except Exception as e:  # noqa: BLE001
+            st.error(f"取消失败：{e}")
+    st.caption("只会动带 gexswing 标记的订单。开盘成交后点「同步」，持仓和账户金额会自动更新。")
 
 
 def page_positions():

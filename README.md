@@ -67,9 +67,20 @@ gexlab/study.py       回测：生成交易、排名、对比随机
 gexlab/daily.py       每天的两步：收盘后出信号，早上排名
 gexlab/intraday.py    盘中 GEX 位（今天的未平仓量 + 最新 IV，按现价重算）
 gexlab/swing_live.py  单只股票的信号判断、候选排名
-gexlab/journal.py     持仓和交易记录
+gexlab/journal.py     持仓和交易记录、策略额度
+gexlab/broker.py      IBKR 下单（预览、检查、发送、同步成交）
 gexlab/earnings.py    财报日期
 gexlab/store.py       数据文件读写、更新
 gexlab/gex.py, bs.py, data/thetadata.py   GEX 计算
 gexlab/costs.py       IBKR Pro 佣金
 ```
+
+## IBKR 半自动下单（「今日」页 ③）
+
+- 策略只用自己的额度：本金（默认 $4,000，在「持仓与记录」页改）+ 已实现盈亏。IBKR 账户里的其他钱不会被用到。
+- 每个买单都是**开盘限价单**（LOO，tif OPG）：限价 = 昨收 × 1.02，股数 = 分配金额 ÷ 限价，所以最多花分配的钱；高开超过 2% 就不成交。
+- 卖出：信号是开盘卖 → 开盘市价单（MOO）；财报前要卖 → 收盘市价单（MOC）。
+- 发送前的硬性检查：买单总额 ≤ 策略可用的已结算现金，并且 ≤ IBKR 已结算现金；不买已经持有的；同一只不重复；卖出股数 ≤ IBKR 持仓；每天最多 8 单；没有未成交的同类策略订单。任何一条不通过就不发。
+- 流程：点 ② 排名 → 选账户（默认模拟 7497）→「连接并检查」→ 勾选核对 →「发送订单」（9:28 前）→ 开盘成交后「同步今天的成交到记录」。
+- TWS 设置：File → Global Configuration → API → Settings：勾选 Enable ActiveX and Socket Clients，**取消** Read-Only API，端口模拟 7497 / 真实 7496。
+- 先用模拟账户跑 2–4 周。所有订单都带 `gexswing` 标记，「取消」只会取消带这个标记的订单。

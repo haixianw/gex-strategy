@@ -105,15 +105,18 @@ def morning(ev: pd.DataFrame, date: str | None = None, slots: int = SLOTS, equit
     per = equity / slots
     c["pick"] = ""
     c["shares"] = (per // c["close"]).astype(int)
+    c["alloc"] = 0.0
     left, taken = cash, 0
     for i in range(len(c)):  # same as the backtest: skip what the cash cannot buy (< $300), try the next
         if taken >= free:
             break
         px = float(c["close"].iloc[i])
-        sh = int(min(per, max(left, 0)) // px)
+        alloc = min(per, max(left, 0))
+        sh = int(alloc // px)
         c.iloc[i, c.columns.get_loc("shares")] = sh
         if sh > 0 and sh * px >= 300:
             c.iloc[i, c.columns.get_loc("pick")] = "BUY"
+            c.iloc[i, c.columns.get_loc("alloc")] = round(alloc, 2)
             left -= sh * px
             taken += 1
     c.attrs.update({"equity": equity, "cash": cash, "per_position": per})
