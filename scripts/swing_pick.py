@@ -113,6 +113,12 @@ def main():
     print(f"\n== {len(c)} candidates ranked (score 0 = best; GEX pct = vs own last 252 days) ==")
     print(c[["pick", "symbol", "score", "gex_pct", "gex_$B", "trend_pct", "rsi2", "close", "shares",
              "next_earn_gap"]].to_string(index=False))
+    log = ROOT / "data_cache" / "live" / "swing_picks.csv"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    out = c.assign(run_date=a.date, free_slots=free)[["run_date", "pick", "symbol", "score", "gex_pct", "gex_$B",
+                                                       "trend_pct", "rsi2", "close", "shares", "free_slots"]]
+    out.to_csv(log, mode="a", header=not log.exists(), index=False, encoding="utf-8-sig")
+    print(f"\n(logged to {log}: forward-test record of every candidate and pick)")
     print(f"\nfree slots at the open: {free} (slots {a.slots}, held {len(held)}, selling at open {len(selling)})")
     print(f"size: ~${alloc:,.0f} per position (shares from last close; use a limit near the open price).")
     print("cash account: money from today's sales settles tomorrow; only buy with settled cash.")
