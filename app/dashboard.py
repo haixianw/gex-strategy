@@ -167,7 +167,7 @@ def page_today():
         use_gex = st.toggle("使用 GEX 排名（需要 Theta Terminal 开着）", value=True)
         if st.button("读取今天开盘 GEX 并排名", type="primary", use_container_width=True):
             f = journal.LIVE / "evening.csv"
-            ev = pd.read_csv(f) if f.exists() else daily.evening(ALL, held, refresh=False)
+            ev = daily.read_evening(f) if f.exists() else daily.evening(ALL, held, refresh=False)
             try:
                 with st.spinner("计算候选股今天开盘的 GEX …"):
                     c, free = daily.morning(ev, use_gex=use_gex, held=held)
@@ -179,7 +179,7 @@ def page_today():
     if not f.exists():
         st.info("还没有信号。收盘后点 ①。")
         return
-    ev = pd.read_csv(f)
+    ev = daily.read_evening(f)
     st.caption(f"信号基于 {ev['date'].max()} 收盘")
     h = ev[ev["symbol"].isin(held)]
     st.subheader("持仓")
@@ -205,7 +205,7 @@ def page_today():
                                                         "trend_pct": "高出SMA200 %", "shares": "股数"})
             st.dataframe(show, hide_index=True, use_container_width=True)
     else:
-        c = ev[ev["action"].str.startswith(("BUY", "skip"))].sort_values("rsi2")
+        c = ev[ev["action"].fillna("").str.startswith(("BUY", "skip"))].sort_values("rsi2")
         if len(c):
             c = c.assign(操作=c["action"].map(cn_action))
             st.dataframe(c[["symbol", "group", "close", "rsi2", "trend_pct", "next_earn_gap", "操作"]],
@@ -395,7 +395,7 @@ def page_live():
     pool = list(journal.held())
     f = journal.LIVE / "evening.csv"
     if f.exists():
-        ev = pd.read_csv(f)
+        ev = daily.read_evening(f)
         pool += list(ev.loc[ev["action"] == "BUY at open", "symbol"])
     pool = list(dict.fromkeys(pool + ["SPY", "QQQ"] + ALL))
     c1, c2, c3 = st.columns([2, 1, 1])

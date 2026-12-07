@@ -18,6 +18,15 @@ SLOTS = 3
 EQUITY = 4000.0
 
 
+def read_evening(f=None) -> pd.DataFrame:
+    """Saved evening table; empty text cells come back as '' (not NaN)."""
+    f = f or journal.LIVE / "evening.csv"
+    if not f.exists():
+        return pd.DataFrame()
+    return pd.read_csv(f, dtype={"action": str, "next_earn_gap": str}, keep_default_na=False,
+                       na_values={c: [""] for c in ("close", "sma200", "sma5", "rsi2", "trend_pct", "held_days")})
+
+
 def evening(symbols=ALL, held: dict | None = None, refresh: bool = True, now=None) -> pd.DataFrame:
     held = journal.held() if held is None else held
     syms = list(dict.fromkeys(list(symbols) + list(held)))
@@ -35,7 +44,11 @@ def evening(symbols=ALL, held: dict | None = None, refresh: bool = True, now=Non
         r = evaluate(s, d, held.get(s), et)
         r["group"] = group_of(s)
         rows.append(r)
-    return pd.DataFrame(rows)
+    out = pd.DataFrame(rows)
+    if len(out):
+        out["action"] = out["action"].fillna("")
+        out["next_earn_gap"] = out["next_earn_gap"].fillna("")
+    return out
 
 
 def open_gex(symbol: str, date: str) -> tuple[float, float]:
@@ -71,7 +84,7 @@ def morning(ev: pd.DataFrame, date: str | None = None, slots: int = SLOTS, equit
     date = date or pd.Timestamp.now(tz="America/New_York").strftime("%Y%m%d")
     held = journal.held() if held is None else held
     h = ev[ev["symbol"].isin(held)] if len(ev) else ev
-    selling = set(h.loc[h["action"].str.startswith("SELL at open"), "symbol"]) if len(h) else set()
+    selling = set(h.loc[h["action"].fillna("").str.startswith("SELL at open"), "symbol"]) if len(h) else set()
     free = max(slots - (len(held) - len(selling)), 0)
     c = ev[ev["action"] == "BUY at open"].copy() if len(ev) else pd.DataFrame()
     if c.empty:

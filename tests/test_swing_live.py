@@ -29,3 +29,13 @@ def test_evaluate_buy_and_earnings_skip():
     assert evaluate("X", d, earn_table=et)["action"].startswith("skip")
     held = evaluate("X", d, held_since=idx[-3], earn_table=et.assign(date=idx[-1] + pd.offsets.BDay(1)))
     assert held["action"].startswith("SELL at open (earnings")
+
+
+def test_read_evening_keeps_empty_action(tmp_path):
+    from gexlab import daily
+    f = tmp_path / "evening.csv"
+    pd.DataFrame({"symbol": ["A", "B"], "action": ["", "BUY at open"], "next_earn_gap": ["", ""],
+                  "rsi2": [50.0, 5.0]}).to_csv(f, index=False)
+    ev = daily.read_evening(f)
+    assert list(ev["action"]) == ["", "BUY at open"]
+    assert len(ev[ev["action"].str.startswith(("BUY", "skip"))]) == 1

@@ -32,7 +32,7 @@ def main():
     if len(h):
         print("\n== your positions ==")
         print(h[["symbol", "held_days", "close", "sma5", "rsi2", "next_earn_gap", "action"]].to_string(index=False))
-    c = ev[ev["action"].str.startswith(("BUY", "skip"))].sort_values("rsi2")
+    c = ev[ev["action"].fillna("").str.startswith(("BUY", "skip"))].sort_values("rsi2")
     print(f"\n== candidates ({(c['action'] == 'BUY at open').sum()} BUY) ==")
     print(c[["symbol", "group", "close", "rsi2", "trend_pct", "next_earn_gap", "action"]].to_string(index=False)
           if len(c) else "none")
