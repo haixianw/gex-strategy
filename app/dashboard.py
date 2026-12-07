@@ -560,15 +560,24 @@ def page_live():
                                        close=bars["close"], name=sym, increasing_line_color=UP,
                                        decreasing_line_color=DOWN))
         if len(h):
-            end = bars.index[-1]
+            # snapshots are taken between bars (and often after the newest Yahoo bar), so the step line must
+            # run to whichever is later; otherwise the latest level is drawn backwards and hidden
+            end = max(bars.index[-1] + pd.Timedelta(minutes=5), h["asof"].max())
             for col, name, color in (("call_wall", "Call Wall", UP), ("put_wall", "Put Wall", DOWN),
                                      ("gamma_flip", "Gamma Flip", "#ff9800")):
                 y = h[col]
                 if y.notna().any():
                     xs = list(h["asof"]) + [end]
                     ys = list(y) + [y.iloc[-1]]
-                    fig.add_trace(go.Scatter(x=xs, y=ys, name=name, mode="lines", line_shape="hv",
-                                             line=dict(color=color, width=2, dash="dash" if col == "gamma_flip" else "solid")))
+                    fig.add_trace(go.Scatter(x=xs, y=ys, name=f"{name}（历史）", mode="lines", line_shape="hv",
+                                             opacity=0.45, showlegend=False,
+                                             line=dict(color=color, width=1, dash="dot")))
+                    v = y.iloc[-1]
+                    if pd.notna(v):  # current level across the whole chart, labelled with its value
+                        fig.add_hline(y=float(v), line=dict(color=color, width=2,
+                                                            dash="dash" if col == "gamma_flip" else "solid"),
+                                      annotation_text=f"{name} {float(v):.2f}", annotation_position="top left",
+                                      annotation_font_color=color)
         fig.update_layout(height=560, xaxis_rangeslider_visible=False, margin=dict(l=10, r=10, t=30, b=10),
                           legend=dict(orientation="h", y=1.06, x=0), hovermode="x unified",
                           xaxis=dict(rangebreaks=[dict(bounds=["sat", "mon"])] +
