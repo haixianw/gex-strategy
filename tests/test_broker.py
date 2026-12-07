@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 import pandas as pd
 import pytest
 
@@ -83,7 +85,7 @@ class _F:
     def __init__(self, sym, side, sh, px, perm):
         from types import SimpleNamespace as N
         self.contract = N(symbol=sym)
-        self.execution = N(orderRef="gexswing", permId=perm, side=side, shares=sh, price=px,
+        self.execution = N(orderRef="gexswing", permId=perm, side=side, shares=Decimal(sh), price=px,
                            time=pd.Timestamp("2026-12-07 14:30", tz="UTC"))
 
 

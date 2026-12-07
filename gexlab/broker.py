@@ -158,7 +158,7 @@ def account_state(ib) -> dict:
     pos = {}
     for p in ib.positions():
         if p.contract.secType == "STK":
-            pos[p.contract.symbol] = pos.get(p.contract.symbol, 0) + int(p.position)
+            pos[p.contract.symbol] = pos.get(p.contract.symbol, 0) + int(float(p.position))
     ib.reqAllOpenOrders()
     tagged = {t.contract.symbol for t in ib.openTrades() if getattr(t.order, "orderRef", "") == TAG}
     done = _synced()
@@ -238,8 +238,9 @@ def sync_fills(ib) -> list[str]:
         k = str(f.execution.permId)
         g = groups.setdefault(k, {"symbol": f.contract.symbol, "side": f.execution.side, "shares": 0.0, "value": 0.0,
                                   "time": f.execution.time})
-        g["shares"] += f.execution.shares
-        g["value"] += f.execution.shares * f.execution.price
+        sh, px = float(f.execution.shares), float(f.execution.price)  # ib_async 3 gives Decimal shares
+        g["shares"] += sh
+        g["value"] += sh * px
     msgs = []
     journal.LIVE.mkdir(parents=True, exist_ok=True)
     for k, g in sorted(groups.items(), key=lambda kv: (kv[1]["side"] != "SLD", str(kv[1]["time"]))):
