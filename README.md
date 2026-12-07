@@ -1,103 +1,73 @@
-# gex-strategy：SPY/QQQ 负 GEX + 5 分钟结构 日内策略研究框架
+# GEX 波段策略
 
-## 策略假设
-Net GEX 为负（做市商 short gamma）时，行情更容易单边延续；此时只做 5 分钟 BOS 方向的顺势单，
-Put/Call Wall 作目标，CHOCH / 前摆动点作止损。正 GEX 日不做或改做区间。
-**先用数据验证假设，再写交易逻辑。**
+$4,000 现金账户、只做多的日线波段策略，配一个本地可视化平台。
+（之前的日内研究，包括 FVG/BOS、Put/Call Wall、IBKR 5 分钟线和实时扫描器，都存在 `archive-intraday` 分支。）
 
-## 目录
-| 路径 | 作用 |
+## 规则
+
+| | |
 |---|---|
-| `gexlab/bs.py` | Black-Scholes gamma、价格、隐含波动率（二分法） |
-| `gexlab/gex.py` | GEX 引擎：逐行权价 GEX、Net GEX、Gamma Flip、Call/Put Wall；做市商仓位符号可替换 |
-| `gexlab/structure.py` | 摆动点、BOS、CHOCH 识别（无未来函数：摆动点在右侧 N 根 K 线后才确认） |
-| `gexlab/data/ibkr.py` | 通过 TWS / IB Gateway 拉期权链（OI、模型 IV、gamma），推荐的数据源 |
-| `gexlab/data/cboe.py` | CBOE 免费延迟期权链（经常被 CBOE 反爬拦截，备用） |
-| `gexlab/data/yahoo.py` | Yahoo 5 分钟 K 线（只有最近 60 天，用于原型） |
-| `scripts/gex_snapshot.py` | 打印当前 GEX 快照：`python scripts/gex_snapshot.py SPY --source ibkr --port 7496 --max-dte 30` |
-| `scripts/bos_baseline.py` | 不加 GEX 过滤时，BOS/CHOCH 之后 30 分钟的表现（对照组） |
-| `gexlab/data/thetadata.py` | ThetaData v3 历史数据下载 + 逐 5 分钟重建历史 GEX（订阅 Standard 后可用） |
-| `gexlab/backtest.py` | 日内回测引擎：下一根开盘进场、摆动点止损、R 倍数止盈、收盘前平仓、按风险算仓位、日亏损上限；`allow` 参数接入 GEX 过滤 |
-| `gexlab/fvg.py` | FVG（三根同色 K 线，第 1 根与第 3 根之间的缺口）识别 + 回踩限价进场信号 |
-| `scripts/fvg_backtest.py` | FVG 回踩策略的多种参数回测 |
-| `scripts/plot_structure.py` / `scripts/plot_fvg.py` | 画单日标注图（BOS/CHOCH、FVG 和交易） |
-| `gexlab/strategy_v1.py` | 交易规则 v1 的一键回测 `strategy_v1.backtest(bars, regime_allow=GEX过滤)` |
-| `scripts/fvg_grid.py` | 参数稳健性测试（按最差情况挑参数，防止过拟合） |
-| `gexlab/portfolio.py` | 多标的回测：同一时刻多个信号时选缺口最大的（缺口 ÷ ATR），全局只持一个仓位；支持现金账户 T+1 交割限制 |
-| `gexlab/regime.py` | GEX 状态：每个标的 Net GEX 在自己过去一年中的百分位（无未来函数） |
-| `gexlab/universe.py` | 默认标的池（16 个期权最活跃的 ETF 和大盘股） |
-| `scripts/build_daily_gex.py` | 用 ThetaData 生成每个标的每日开盘 GEX 历史 |
-| `scripts/download_ibkr_bars.py` | 从 IBKR 下载多年 5 分钟 K 线（需 IBKR Pro + TWS API），可断点续传 |
-| `scripts/universe_backtest.py` | 多标的回测，可加 `--gex-dir` 只在极端负 GEX 日交易 |
-| `gexlab/costs.py` | IBKR Pro 手续费模型（Fixed / Tiered）+ 滑点 |
-| `scripts/backtest_demo.py` | 用最近 60 天 Yahoo K 线跑基准回测（无 GEX 过滤） |
-| `scripts/build_gex_history.py` | 用 ThetaData 下载并生成历史日内 GEX 序列 |
-| `tests/` | 单元测试：`python -m pytest -q` |
+| 候选 | 收盘 > SMA200，且 RSI(2) < 10 |
+| 财报 | 未来 5 个交易日内有财报跳空就不买；持仓在财报跳空前一天**收盘**卖出 |
+| 选股 | 同一天的候选按「今天开盘 GEX 在自己过去一年的分位（越低越好）」和「收盘高出 SMA200 的幅度（越高越好）」各自排名，取平均分，分低的先买 |
+| 仓位 | 最多 3 只，每只约 1/3 资金；只用已结算资金（T+1） |
+| 买入 | 次日开盘（接近开盘价的限价单） |
+| 卖出 | 收盘 > SMA5，或持有满 10 天 → 次日开盘卖出 |
 
-## 交易规则 v1（FVG + BOS，`gexlab/strategy_v1.py`）
-1. **前提**：最近 30 分钟内（6 根 K 线）出现过同方向的 BOS 或 CHOCH，且当前结构趋势同向
-2. **形态**：连续 3 根同色 5 分钟 K 线，第 1 根与第 3 根之间有缺口（≥ 2 个基点）
-3. **进场**：在缺口**中间**挂限价单，有效 1 小时；收盘穿过缺口另一侧则撤单
-4. **止损**：第 1 根 K 线的最低价（做空用最高价）再往外 0.1 倍 ATR
-5. **出场**：3R 止盈，否则 15:55 收盘平仓；不移保本
-6. **风控**：每笔风险 0.5%，最多 2 倍杠杆，每天最多 3 笔，当日亏 1.5% 停止；只在 9:45–15:30 开新仓
+股票池共 99 只（`gexlab/universe.py`）：9 只 ETF、40 只热门股、50 只老牌大盘股。
 
-参数是在 60 天数据上按「SPY/QQQ × 前后两段时间里最差的结果」挑的，属于初版，需要用多年数据和 GEX 过滤再检验。
+回测（2024-01 至 2026-12，含 IBKR 佣金）：GEX + 趋势排名、3 只仓位，总收益 +139%，最大回撤 −14%。
+同期随机挑股的中位数是 +66%，持有 SPY 是 +56%。持 2 只和 4 只、换不同权重时，总收益仍赢过 90% 以上的随机结果，
+但收益幅度变化很大（+83% 到 +243%）。这个选法是看过这段数据之后才挑出来的，**需要实盘前向检验**。
 
-## GEX 口径
-`GEX = 符号 × gamma × OI × 100 × 现价² × 1%`，单位：标的每变动 1%，做市商需要对冲的美元金额。
-- `call_pos_put_neg`（默认，与 Obelion / Quant Data 一致）：Call 记正、Put 记负
-- `all_short`：假设做市商卖出所有期权
-- 也可以传入自定义函数（以后可做「按成交方向推断」的模型）
+## 安装和启动
 
-Gamma Flip = 把价格在 ±8% 范围内平移、重新计算总 GEX 后，离现价最近的零点。
+```
+cd ~/Documents/gex-strategy
+pip install -r requirements.txt
+streamlit run app/dashboard.py
+```
+浏览器会自动打开 http://localhost:8501 。
 
-## 研究结论（2026-12-04，16 个标的，IBKR 5 分钟 K 线 2024-01 至 2026-12）
+| 页面 | 内容 |
+|---|---|
+| 今日 | ① 收盘后：更新日线并生成信号；② 早上：读取开盘 GEX 并排名，标出要买的股票和股数。附候选股走势图 |
+| 持仓与记录 | 记录买入和卖出、浮动盈亏、已平仓统计、累计盈亏曲线、每天的选股记录 |
+| 回测 | 自己调股票池、开始日期、仓位数、选股方式、是否避开财报；看净值（对比 SPY 和随机选股区间）、每年收益、回撤；点任意一笔交易看K线 |
+| 个股 | K线 + SMA200/SMA5 + RSI(2) + 每日 Net GEX 和分位 + 财报日 + 历史买卖点 |
+| 数据 | 各数据的最新日期，一键更新 |
 
-- v1（FVG + BOS）不筛选：12,424 笔，平均 -0.12R，三年都亏；扣成本前约 0R，成本约 0.1R/笔。
-- GEX 负且最低 20% 的日子：扣成本前 +0.05R（不显著），改善主要来自做空；放宽止损或换 15 分钟都没能同时通过样本内（2024–25）和样本外（2026）。
-- 负 GEX / 低分位的日子振幅明显更大（ETF 最低档 1.29 倍，最高档 0.87 倍），但单边程度和早盘方向延续率与其他日子没有差别：**GEX 预测波动，不预测方向**。
-- 因此 GEX 目前只用于风险管理：`scripts/premarket_gex.py` 每天开盘前给出分位、Gamma Flip、墙位和建议仓位倍数。
-- 相关脚本：`gex_filter_study.py`、`cost_lever_study.py`、`gex_daytype_study.py`。
+## 数据
 
-## 盘中提醒 + 主观交易记录（2026-12-04）
+| 数据 | 来源 | 更新 |
+|---|---|---|
+| 日线 | Yahoo（不需要 TWS） | 每天收盘后（「今日」① 会自动更新） |
+| 开盘 GEX | ThetaData（Theta Terminal 要开着） | 早上「今日」② 会自动加上当天；漏掉的天在「数据」页补齐 |
+| 财报日期 | Nasdaq 财报日历 | 每周一次 |
 
-1. 每天开盘前：`python scripts/premarket_gex.py`（需要 Theta Terminal）——当天 GEX 分位和墙位。
-2. 盘中：`python scripts/live_scanner.py --port 7496`（需要 TWS 登录、API 开启，只提醒不下单）。
-   出现 BOS 之后的 FVG 就在终端打印并弹出 macOS 通知，同时写入 `data_cache/live/signals_YYYYMMDD.csv`。
-3. 在记录表里填 `taken`（y/n）、`reason`，做了的再填 `my_entry` / `my_exit` / `my_pnl`。
-4. 一两个月后：`python scripts/journal_review.py`——对比做了的信号和跳过的信号，看主观判断有没有带来优势。
+所有数据都在 `data_cache/`（不上传 GitHub）。持仓和交易记录在 `data_cache/live/`。
 
-## 路线图
-1. ✅ GEX 引擎、结构识别、对照组统计、回测引擎、手续费模型
-2. ⏳ IBKR Pro 生效后，用 TWS 跑实时 GEX 快照，和 Obelion 对比
-3. ⏳ 订阅 ThetaData 一个月，下载 SPY/QQQ 多年每日期权链 + 5 分钟 K 线，重建历史 GEX 序列
-4. ⏳ 事件研究：按 GEX 正负 / 历史百分位分组，比较 BOS 后的收益、波动率
-5. ⏳ 完整回测（手续费、滑点、风控、样本外）
-6. ⏳ IBKR 模拟账户（ib_async）→ 实盘
+## 命令行（不用平台时）
 
+```
+python scripts/update_data.py           # 更新日线 + 财报 + GEX
+python scripts/swing_signals.py         # 收盘后：候选和持仓的卖出信号
+python scripts/swing_pick.py            # 早上：GEX + 趋势排名
+python scripts/swing_study.py           # 完整回测，对比随机选股
+pytest -q
+```
 
-## Swing study: earnings rule and the BROAD universe (2026-12-06)
+## 代码结构
 
-- `scripts/download_earnings.py` downloads historical + upcoming earnings dates (Nasdaq calendar, free) into
-  `data_cache/earnings/earnings.csv`. Earnings rule: no entry when a report falls within the next 5 sessions;
-  a held stock is sold at the close of the session before the report's gap.
-- `gexlab.universe.BROAD`: 50 older large caps (incl. ones that did badly since 2024) to test whether the
-  swing rule only works on today's hot stocks. Daily bars: `scripts/download_ibkr_daily.py` (one request per symbol).
-- `python scripts/swing_study.py --set broad|all --no-grid` reports per trade by group (ETF / hot / broad),
-  earnings rule on/off and GEX sign, plus $4k portfolios. `swing_signals.py --stocks --broad` applies the
-  earnings rule live.
-
-## Swing: cross-sectional pick (GEX + trend), 2026-12-07
-
-swing_study section 4 (99 symbols, earnings rule, 3 positions, $4k, 2024-01..2026-12): ranking same-day
-signals by the average of GEX percentile rank (low first) and trend rank (close/SMA200, high first) gave
-+139% (DD -14%, every year positive) vs random choice median +66% and SPY +56%. Seven rankings were compared on
-the same data, so `scripts/swing_rank_check.py` checks 2/3/4 positions, GEX weights 1:2 / 1:1 / 2:1 and every
-year against the random distribution.
-
-Daily workflow:
-1. After the close (16:15-21:00 ET): `python scripts/swing_signals.py --all --held SYM:DATE ...`
-2. Morning after ~06:45 ET, Theta Terminal running: `python scripts/swing_pick.py --held SYM:DATE ...`
-   -> ranked candidates, BUY marks for the free slots, shares for equity/slots.
-3. Weekly: `python scripts/download_earnings.py` (upcoming reports) and `build_daily_gex.py` to fill GEX gaps.
+```
+app/dashboard.py      平台
+gexlab/swing.py       规则交易和 4000 美元现金账户模拟
+gexlab/study.py       回测：生成交易、排名、对比随机
+gexlab/daily.py       每天的两步：收盘后出信号，早上排名
+gexlab/swing_live.py  单只股票的信号判断、候选排名
+gexlab/journal.py     持仓和交易记录
+gexlab/earnings.py    财报日期
+gexlab/store.py       数据文件读写、更新
+gexlab/gex.py, bs.py, data/thetadata.py   GEX 计算
+gexlab/costs.py       IBKR Pro 佣金
+```

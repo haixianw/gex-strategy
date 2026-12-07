@@ -41,9 +41,14 @@ def test_empty_day_cached(monkeypatch, tmp_path):
     monkeypatch.setattr(td, "CACHE", tmp_path)
     calls = []
     monkeypatch.setattr(td, "_get", lambda *a, **k: calls.append(1) or pd.DataFrame())
-    assert td.open_interest("SPY", "20261225").empty
-    assert td.open_interest("SPY", "20261225").empty
+    assert td.open_interest("SPY", "20251225").empty
+    assert td.open_interest("SPY", "20251225").empty
     assert len(calls) == 1
+    # a recent day without data (OI not published yet) is asked again, not cached as empty
+    today = pd.Timestamp.now().strftime("%Y%m%d")
+    td.open_interest("SPY", today)
+    td.open_interest("SPY", today)
+    assert len(calls) == 3
 
 
 def test_get_retries_on_timeout(monkeypatch):
@@ -68,14 +73,3 @@ def test_get_retries_on_timeout(monkeypatch):
     monkeypatch.setattr("time.sleep", lambda s: None)
     df = td._get("/x", {})
     assert len(calls) == 2 and calls[1] > calls[0] and df.shape == (1, 2)
-
-
-def test_ibkr_load_bars(monkeypatch, tmp_path):
-    from gexlab.data import ibkr
-    monkeypatch.setattr(ibkr, "CACHE_BARS", tmp_path)
-    (tmp_path / "SPY").mkdir()
-    t = pd.date_range("2026-12-01 09:30", periods=3, freq="5min", tz="America/New_York")
-    pd.DataFrame({"time": t, "open": 1.0, "high": 1.0, "low": 1.0, "close": 1.0, "volume": 1}).to_csv(
-        tmp_path / "SPY" / "202612.csv.gz", index=False)
-    df = ibkr.load_bars("SPY", "20261201", "20261201")
-    assert len(df) == 3 and str(df.index.tz) == "America/New_York"

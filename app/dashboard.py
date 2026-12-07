@@ -1,0 +1,429 @@
+"""GEX 波段策略平台 (Streamlit).
+
+启动:  streamlit run app/dashboard.py
+页面:  今日 / 持仓与记录 / 回测 / 个股 / 数据
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import plotly.graph_objects as go
+import streamlit as st
+from plotly.subplots import make_subplots
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from gexlab import daily, earnings, journal, store, study  # noqa: E402
+from gexlab.swing import add_indicators  # noqa: E402
+from gexlab.universe import ALL, BROAD, ETFS, HOT  # noqa: E402
+
+st.set_page_config(page_title="GEX 波段策略", page_icon="📈", layout="wide")
+
+UP, DOWN = "#26a69a", "#ef5350"
+C_MAIN, C_SPY, C_RND = "#2962ff", "#9e9e9e", "rgba(158,158,158,0.25)"
+GROUPS = {"ETF": ETFS, "热门股": HOT, "老牌大盘股": BROAD}
+ACTION_CN = {"BUY at open": "开盘买入", "hold": "继续持有"}
+
+
+def cn_action(a: str) -> str:
+    if a in ACTION_CN:
+        return ACTION_CN[a]
+    if a.startswith("SELL at open (close > SMA5)"):
+        return "开盘卖出（收盘 > SMA5）"
+    if a.startswith("SELL at open (earnings"):
+        return "开盘卖出（明天财报跳空）"
+    if a.startswith("SELL tomorrow before the close"):
+        return "明天收盘前卖出（财报）"
+    if a.startswith("SELL at open ("):
+        return "开盘卖出（满 10 天）"
+    if a.startswith("skip"):
+        return "跳过（5 天内财报）"
+    return a
+
+
+# ---------------------------------------------------------------- cached data
+@st.cache_data(ttl=3600, show_spinner="读取日线和 GEX …")
+def universe(symbols: tuple) -> tuple[dict, dict]:
+    return study.load_universe(symbols)
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def earn_table() -> pd.DataFrame:
+    return earnings.load()
+
+
+@st.cache_data(ttl=3600, show_spinner="生成全部规则交易 …")
+def trades(symbols: tuple, start: str, use_earnings: bool) -> pd.DataFrame:
+    d, g = universe(symbols)
+    return study.build_trades(d, g, start, earn_table() if use_earnings else None)
+
+
+@st.cache_data(ttl=3600, show_spinner="模拟 4000 美元账户 …")
+def backtest(symbols: tuple, start: str, use_earnings: bool, slots: int, ranking: str):
+    d, _ = universe(symbols)
+    return study.run(trades(symbols, start, use_earnings), d, slots, ranking)
+
+
+@st.cache_data(ttl=3600, show_spinner="随机选股对照 …")
+def random_band(symbols: tuple, start: str, use_earnings: bool, slots: int, runs: int) -> pd.DataFrame:
+    d, _ = universe(symbols)
+    eqs = study.random_runs(trades(symbols, start, use_earnings), d, slots, runs)
+    return pd.concat(eqs, axis=1).ffill()
+
+
+def clear_caches():
+    st.cache_data.clear()
+
+
+# ---------------------------------------------------------------- charts
+def price_chart(sym: str, start=None, end=None, marks: pd.DataFrame | None = None, height: int = 620,
+                show_gex: bool = True) -> go.Figure | None:
+    d = store.load_daily(sym)
+    if d.empty:
+        return None
+    d = add_indicators(d, 200)
+    if start is not None:
+        d = d[d.index >= pd.Timestamp(start)]
+    if end is not None:
+        d = d[d.index <= pd.Timestamp(end)]
+    g = store.load_gex(sym) if show_gex else pd.DataFrame()
+    if len(g):
+        g = g.reindex(d.index)
+    rows = 3 if len(g) and g["net_gex"].notna().any() else 2
+    heights = [0.6, 0.2, 0.2] if rows == 3 else [0.75, 0.25]
+    specs = [[{}]] * (rows - 1) + [[{"secondary_y": rows == 3}]]
+    fig = make_subplots(rows=rows, cols=1, shared_xaxes=True, vertical_spacing=0.03, row_heights=heights, specs=specs)
+    fig.add_trace(go.Candlestick(x=d.index, open=d["open"], high=d["high"], low=d["low"], close=d["close"],
+                                 name=sym, increasing_line_color=UP, decreasing_line_color=DOWN), 1, 1)
+    fig.add_trace(go.Scatter(x=d.index, y=d["sma_trend"], name="SMA200", line=dict(color="#ff9800", width=1.5)), 1, 1)
+    fig.add_trace(go.Scatter(x=d.index, y=d["sma5"], name="SMA5", line=dict(color="#7e57c2", width=1)), 1, 1)
+    et = earn_table()
+    if len(et):
+        gd = [x for x in earnings.gap_days(et, sym) if d.index.min() <= x <= d.index.max()]
+        for x in sorted(gd):
+            fig.add_vline(x=x, line=dict(color="rgba(255,152,0,0.35)", dash="dot", width=1), row=1, col=1)
+    if marks is not None and len(marks):
+        fig.add_trace(go.Scatter(x=marks["entry_date"], y=marks["entry"], mode="markers", name="买入",
+                                 marker=dict(symbol="triangle-up", size=12, color=UP, line=dict(width=1, color="white")),
+                                 hovertemplate="买入 %{x|%Y-%m-%d}<br>%{y:.2f}<extra></extra>"), 1, 1)
+        fig.add_trace(go.Scatter(x=marks["exit_date"], y=marks["exit"], mode="markers", name="卖出",
+                                 marker=dict(symbol="triangle-down", size=12, color=DOWN, line=dict(width=1, color="white")),
+                                 hovertemplate="卖出 %{x|%Y-%m-%d}<br>%{y:.2f}<extra></extra>"), 1, 1)
+    fig.add_trace(go.Scatter(x=d.index, y=d["rsi2"], name="RSI(2)", line=dict(color="#26c6da", width=1)), 2, 1)
+    fig.add_hline(y=10, line=dict(color=UP, dash="dash", width=1), row=2, col=1)
+    if rows == 3:
+        colors = np.where(g["net_gex"] < 0, DOWN, UP)
+        fig.add_trace(go.Bar(x=g.index, y=g["net_gex"] / 1e9, name="Net GEX ($B)", marker_color=colors,
+                             opacity=0.7), 3, 1)
+        fig.add_trace(go.Scatter(x=g.index, y=g["pct"] * 100, name="GEX 分位 %",
+                                 line=dict(color="#455a64", width=1)), 3, 1, secondary_y=True)
+        fig.update_yaxes(title_text="GEX $B", row=3, col=1, secondary_y=False)
+        fig.update_yaxes(title_text="分位 %", range=[0, 100], row=3, col=1, secondary_y=True, showgrid=False)
+    fig.update_yaxes(title_text="价格", row=1, col=1)
+    fig.update_yaxes(title_text="RSI2", range=[0, 100], row=2, col=1)
+    fig.update_layout(height=height, xaxis_rangeslider_visible=False, margin=dict(l=10, r=10, t=30, b=10),
+                      legend=dict(orientation="h", y=1.04, x=0), hovermode="x unified",
+                      xaxis=dict(rangebreaks=[dict(bounds=["sat", "mon"])]))
+    return fig
+
+
+def equity_chart(eq: pd.Series, spy: pd.Series | None, band: pd.DataFrame | None, title: str) -> go.Figure:
+    fig = go.Figure()
+    if band is not None and len(band):
+        b = band.reindex(eq.index).ffill()
+        lo, mid, hi = b.quantile(0.1, axis=1), b.median(axis=1), b.quantile(0.9, axis=1)
+        fig.add_trace(go.Scatter(x=hi.index, y=hi, line=dict(width=0), showlegend=False, hoverinfo="skip"))
+        fig.add_trace(go.Scatter(x=lo.index, y=lo, fill="tonexty", fillcolor=C_RND, line=dict(width=0),
+                                 name="随机选股 10%–90%"))
+        fig.add_trace(go.Scatter(x=mid.index, y=mid, name="随机选股 中位数", line=dict(color=C_SPY, dash="dot")))
+    if spy is not None:
+        fig.add_trace(go.Scatter(x=spy.index, y=spy, name="持有 SPY", line=dict(color=C_SPY)))
+    fig.add_trace(go.Scatter(x=eq.index, y=eq, name=title, line=dict(color=C_MAIN, width=2.5)))
+    fig.update_layout(height=420, margin=dict(l=10, r=10, t=30, b=10), yaxis_title="账户 $",
+                      legend=dict(orientation="h", y=1.08, x=0), hovermode="x unified")
+    return fig
+
+
+# ---------------------------------------------------------------- pages
+def page_today():
+    st.header("今日")
+    st.caption("规则：收盘 > SMA200 且 RSI(2) < 10 → 次日开盘买；收盘 > SMA5 或满 10 天 → 次日开盘卖；"
+               "财报前 5 天不买、持仓在财报前一天收盘卖。同一天多个信号按 GEX 分位 + 趋势排名，持 3 只。")
+    held = journal.held()
+    c1, c2 = st.columns(2)
+    with c1:
+        st.subheader("① 收盘后（16:15–21:00）")
+        if st.button("更新日线并生成信号", type="primary", use_container_width=True):
+            with st.spinner("下载 99 只股票的日线（约 1 分钟）…"):
+                ev = daily.evening(ALL, held, refresh=True)
+            journal.LIVE.mkdir(parents=True, exist_ok=True)
+            ev.to_csv(journal.LIVE / "evening.csv", index=False)
+            clear_caches()
+            st.success(f"完成：最后收盘日 {ev['date'].max()}")
+    with c2:
+        st.subheader("② 第二天早上（6:45 以后）")
+        use_gex = st.toggle("使用 GEX 排名（需要 Theta Terminal 开着）", value=True)
+        if st.button("读取今天开盘 GEX 并排名", type="primary", use_container_width=True):
+            f = journal.LIVE / "evening.csv"
+            ev = pd.read_csv(f) if f.exists() else daily.evening(ALL, held, refresh=False)
+            try:
+                with st.spinner("计算候选股今天开盘的 GEX …"):
+                    c, free = daily.morning(ev, use_gex=use_gex, held=held)
+                st.session_state["picks"] = (c, free, use_gex)
+            except Exception as e:  # noqa: BLE001
+                st.error(f"读取 GEX 失败（Theta Terminal 开着吗？）：{e}")
+
+    f = journal.LIVE / "evening.csv"
+    if not f.exists():
+        st.info("还没有信号。收盘后点 ①。")
+        return
+    ev = pd.read_csv(f)
+    st.caption(f"信号基于 {ev['date'].max()} 收盘")
+    h = ev[ev["symbol"].isin(held)]
+    st.subheader("持仓")
+    if len(h):
+        p = journal.positions().merge(h[["symbol", "close", "sma5", "rsi2", "held_days", "next_earn_gap", "action"]],
+                                      on="symbol", how="left")
+        p["浮盈 $"] = ((p["close"] - p["entry_price"]) * p["shares"]).round(2)
+        p["浮盈 %"] = ((p["close"] / p["entry_price"] - 1) * 100).round(2)
+        p["操作"] = p["action"].fillna("").map(cn_action)
+        st.dataframe(p[["symbol", "entry_date", "entry_price", "shares", "close", "浮盈 $", "浮盈 %", "held_days",
+                        "next_earn_gap", "操作"]], hide_index=True, use_container_width=True)
+    else:
+        st.write("没有持仓（在「持仓与记录」页记录买入）。")
+
+    st.subheader("候选")
+    if "picks" in st.session_state:
+        c, free, used = st.session_state["picks"]
+        st.write(f"开盘空余仓位：**{free}**　（每只约 ${daily.EQUITY / daily.SLOTS:,.0f}，用接近开盘价的限价单；"
+                 f"现金账户只用已结算资金）" + ("" if used else "　⚠️ 未使用 GEX"))
+        if len(c):
+            show = c[["pick", "symbol", "score", "gex_pct", "gex_$B", "trend_pct", "rsi2", "close", "shares",
+                      "next_earn_gap"]].rename(columns={"pick": "操作", "score": "综合分(低=好)", "gex_pct": "GEX分位",
+                                                        "trend_pct": "高出SMA200 %", "shares": "股数"})
+            st.dataframe(show, hide_index=True, use_container_width=True)
+    else:
+        c = ev[ev["action"].str.startswith(("BUY", "skip"))].sort_values("rsi2")
+        if len(c):
+            c = c.assign(操作=c["action"].map(cn_action))
+            st.dataframe(c[["symbol", "group", "close", "rsi2", "trend_pct", "next_earn_gap", "操作"]],
+                         hide_index=True, use_container_width=True)
+            st.caption("早上点 ② 按 GEX + 趋势排名，选出要买的。")
+        else:
+            st.write("今天没有买入候选。")
+            c = pd.DataFrame()
+    syms = list(c["symbol"]) if len(c) else []
+    for s in syms[:8]:
+        with st.expander(f"{s} 走势（近 9 个月）"):
+            fig = price_chart(s, start=pd.Timestamp.now() - pd.Timedelta(days=270), height=520)
+            if fig:
+                st.plotly_chart(fig, use_container_width=True, key=f"today_{s}")
+
+
+def page_positions():
+    st.header("持仓与记录")
+    p = journal.positions()
+    tab1, tab2, tab3 = st.tabs(["当前持仓", "已平仓", "每日选股记录"])
+    with tab1:
+        if len(p):
+            last = {s: store.load_daily(s)["close"].iloc[-1] for s in p["symbol"] if not store.load_daily(s).empty}
+            p = p.assign(最新收盘=p["symbol"].map(last))
+            p["浮盈 $"] = ((p["最新收盘"] - p["entry_price"]) * p["shares"]).round(2)
+            p["市值 $"] = (p["最新收盘"] * p["shares"]).round(2)
+            st.dataframe(p, hide_index=True, use_container_width=True)
+            m1, m2 = st.columns(2)
+            m1.metric("持仓市值", f"${p['市值 $'].sum():,.0f}")
+            m2.metric("浮动盈亏", f"${p['浮盈 $'].sum():,.0f}")
+        else:
+            st.write("没有持仓。")
+        a, b = st.columns(2)
+        with a.form("buy"):
+            st.markdown("**记录买入**")
+            sym = st.text_input("代码").upper().strip()
+            dt = st.date_input("买入日期", value=pd.Timestamp.now().date())
+            px = st.number_input("成交价", min_value=0.0, step=0.01, format="%.2f")
+            sh = st.number_input("股数", min_value=1, step=1)
+            note = st.text_input("备注（可选）")
+            if st.form_submit_button("保存买入"):
+                try:
+                    journal.add_position(sym, dt, px, sh, note)
+                    st.success(f"已记录 {sym}")
+                    st.rerun()
+                except ValueError as e:
+                    st.error(str(e))
+        with b.form("sell"):
+            st.markdown("**记录卖出**")
+            sym2 = st.selectbox("持仓", list(p["symbol"]) if len(p) else [])
+            dt2 = st.date_input("卖出日期", value=pd.Timestamp.now().date())
+            px2 = st.number_input("卖出价", min_value=0.0, step=0.01, format="%.2f")
+            reason = st.selectbox("原因", ["收盘 > SMA5", "满 10 天", "财报前卖出", "主观判断", "其他"])
+            if st.form_submit_button("保存卖出") and sym2:
+                r = journal.close_position(sym2, dt2, px2, reason)
+                st.success(f"{sym2} 已平仓，盈亏 ${r['pnl']:,.2f}（已扣估算佣金）")
+                st.rerun()
+    with tab2:
+        c = journal.closed()
+        if len(c):
+            m1, m2, m3, m4 = st.columns(4)
+            m1.metric("交易数", len(c))
+            m2.metric("胜率", f"{(c['pnl'] > 0).mean() * 100:.0f}%")
+            m3.metric("总盈亏", f"${c['pnl'].sum():,.0f}")
+            m4.metric("平均每笔", f"{c['ret_pct'].mean():+.2f}%")
+            cs = c.sort_values("exit_date")
+            fig = go.Figure(go.Scatter(x=cs["exit_date"], y=cs["pnl"].cumsum(), mode="lines+markers",
+                                       line=dict(color=C_MAIN)))
+            fig.update_layout(height=300, title="累计已实现盈亏 $", margin=dict(l=10, r=10, t=40, b=10))
+            st.plotly_chart(fig, use_container_width=True)
+            st.dataframe(c.sort_values("exit_date", ascending=False), hide_index=True, use_container_width=True)
+        else:
+            st.write("还没有平仓记录。")
+    with tab3:
+        k = journal.picks()
+        if len(k):
+            st.caption("每天早上排名的全部候选（含没买的），3 个月后用来对比实盘和回测。")
+            st.dataframe(k.iloc[::-1], hide_index=True, use_container_width=True)
+        else:
+            st.write("还没有记录（早上点「今日」页的 ② 会自动记录）。")
+
+
+def page_backtest():
+    st.header("回测")
+    with st.sidebar:
+        st.subheader("回测设置")
+        groups = st.multiselect("股票池", list(GROUPS), default=list(GROUPS))
+        start = st.date_input("开始日期", value=pd.Timestamp("2024-01-01").date())
+        slots = st.slider("持仓数", 1, 5, 3)
+        ranking = st.selectbox("同一天多个信号怎么选", list(study.RANKINGS), index=0)
+        use_e = st.toggle("避开财报", value=True)
+        runs = st.slider("随机选股对照次数", 0, 50, 20, step=10)
+    syms = tuple(s for g in groups for s in GROUPS[g])
+    if not syms:
+        st.warning("至少选一个股票池")
+        return
+    if use_e and earn_table().empty:
+        st.warning("没有财报数据（数据页更新），本次不避开财报。")
+        use_e = False
+    start_s = str(start)
+    tk, eq = backtest(syms, start_s, use_e, slots, ranking)
+    if eq.empty:
+        st.warning("没有数据，先到「数据」页更新。")
+        return
+    d, g = universe(syms)
+    spy = None
+    sd = store.load_daily("SPY")
+    if len(sd):
+        s = sd["close"][sd.index >= pd.Timestamp(start_s)]
+        spy = s / s.iloc[0] * 4000
+    band = random_band(syms, start_s, use_e, slots, runs) if runs else None
+    stt = study.stats(tk, eq)
+    m = st.columns(7)
+    m[0].metric("总收益", f"{stt['total%']:+.1f}%",
+                f"SPY {(spy.iloc[-1] / 4000 - 1) * 100:+.1f}%" if spy is not None else None, delta_color="off")
+    m[1].metric("年化", f"{stt['per_year%']:+.1f}%")
+    m[2].metric("最大回撤", f"{stt['maxDD%']:.1f}%")
+    m[3].metric("夏普", f"{stt['sharpe']:.2f}")
+    m[4].metric("交易数", f"{stt['trades']}")
+    m[5].metric("胜率", f"{stt['win%']:.0f}%")
+    if band is not None:
+        beat = (band.iloc[-1] < eq.iloc[-1]).mean() * 100
+        m[6].metric("赢过随机选股", f"{beat:.0f}%")
+    if len(g) < len(d) * 0.5:
+        st.info(f"只有 {len(g)}/{len(d)} 只股票有 GEX 数据，GEX 排名效果会打折扣。")
+    st.plotly_chart(equity_chart(eq, spy, band, f"策略（{ranking}，{slots} 只）"), use_container_width=True)
+
+    c1, c2 = st.columns(2)
+    yr = study.year_returns(eq, 4000.0)
+    ys = study.year_returns(spy, 4000.0) if spy is not None else {}
+    fig = go.Figure([go.Bar(x=[str(y) for y in yr], y=list(yr.values()), name="策略", marker_color=C_MAIN),
+                     go.Bar(x=[str(y) for y in ys], y=list(ys.values()), name="SPY", marker_color=C_SPY)])
+    fig.update_layout(height=320, title="每年收益 %", barmode="group", margin=dict(l=10, r=10, t=40, b=10))
+    c1.plotly_chart(fig, use_container_width=True)
+    dd = (eq / eq.cummax() - 1) * 100
+    fig = go.Figure(go.Scatter(x=dd.index, y=dd, fill="tozeroy", line=dict(color=DOWN)))
+    fig.update_layout(height=320, title="回撤 %", margin=dict(l=10, r=10, t=40, b=10))
+    c2.plotly_chart(fig, use_container_width=True)
+
+    st.subheader("每笔交易（点一行看图）")
+    show = tk[["symbol", "group", "entry_date", "entry", "exit_date", "exit", "reason", "shares", "pnl", "pct",
+               "trend_pct", "rsi2"]].copy()
+    show["ret%"] = ((tk["exit"] / tk["entry"] - 1) * 100).round(2)
+    show["pct"] = (show["pct"] * 100).round(0)
+    show["trend_pct"] = (show["trend_pct"] * 100).round(1)
+    show = show.rename(columns={"pct": "GEX分位", "trend_pct": "高出SMA200 %", "pnl": "盈亏$", "reason": "卖出原因"})
+    show = show.sort_values("entry_date", ascending=False).reset_index(drop=True)
+    ev = st.dataframe(show.round(2), hide_index=True, use_container_width=True, on_select="rerun",
+                      selection_mode="single-row", height=320)
+    rows = ev.selection.rows if ev and ev.selection else []
+    if rows:
+        r = show.iloc[rows[0]]
+        mk = pd.DataFrame([{"entry_date": r["entry_date"], "entry": r["entry"], "exit_date": r["exit_date"],
+                            "exit": r["exit"]}])
+        fig = price_chart(r["symbol"], start=r["entry_date"] - pd.Timedelta(days=120),
+                          end=r["exit_date"] + pd.Timedelta(days=30), marks=mk)
+        st.plotly_chart(fig, use_container_width=True)
+    by = tk.assign(ret=(tk["exit"] / tk["entry"] - 1) * 100).groupby("group").agg(
+        交易数=("ret", "size"), 平均收益pct=("ret", "mean"), 胜率=("pnl", lambda x: (x > 0).mean() * 100),
+        盈亏=("pnl", "sum")).round(2)
+    st.subheader("按股票类型")
+    st.dataframe(by, use_container_width=True)
+
+
+def page_symbol():
+    st.header("个股")
+    c1, c2, c3 = st.columns([2, 2, 1])
+    sym = c1.selectbox("股票", ALL, index=ALL.index("NVDA"))
+    start = c2.date_input("从", value=(pd.Timestamp.now() - pd.Timedelta(days=500)).date())
+    use_e = c3.toggle("避开财报", value=not earn_table().empty)
+    t = trades(tuple(ALL), "2023-06-01", use_e and not earn_table().empty)
+    mk = t[(t["symbol"] == sym) & (t["entry_date"] >= pd.Timestamp(start))] if len(t) else None
+    fig = price_chart(sym, start=start, marks=mk, height=720)
+    if fig is None:
+        st.warning("没有这只股票的日线，先到「数据」页更新。")
+        return
+    st.plotly_chart(fig, use_container_width=True)
+    st.caption("▲ 买入 ▼ 卖出：规则的所有信号（不代表组合一定买了，组合只持 3 只）。橙色虚线 = 财报跳空日。"
+               "最下面：开盘 Net GEX（红 = 负），灰线 = 在自己过去一年里的分位。")
+    if mk is not None and len(mk):
+        st.markdown("**这只股票的规则交易（扣成本后，每笔约 $2,000）**")
+        st.dataframe(pd.DataFrame([study.per_trade(mk)]), hide_index=True)
+
+
+def page_data():
+    st.header("数据")
+    fr = store.freshness(ALL)
+    et = earn_table()
+    c = st.columns(3)
+    c[0].metric("日线最新", fr["last_bar"].replace("", np.nan).max() or "无")
+    c[1].metric("GEX 最新", fr["last_gex"].replace("", np.nan).max() or "无")
+    c[2].metric("财报记录", f"{len(et):,}")
+    b = st.columns(3)
+    if b[0].button("更新日线（Yahoo，约 1 分钟）", use_container_width=True):
+        with st.spinner("下载中 …"):
+            failed = store.update_daily(ALL, verbose=False)
+        clear_caches()
+        st.success("完成" + (f"，失败：{' '.join(failed)}" if failed else ""))
+    if b[1].button("更新财报日期（Nasdaq）", use_container_width=True):
+        with st.spinner("下载中 …"):
+            earnings.download_calendar("2023-01-01", (pd.Timestamp.now() + pd.Timedelta(days=45)).strftime("%Y-%m-%d"),
+                                       verbose=False)
+        clear_caches()
+        st.success("完成")
+    if b[2].button("补齐 GEX（需要 Theta Terminal）", use_container_width=True):
+        with st.spinner("下载中，第一次可能要很久 …"):
+            try:
+                store.update_gex(ALL, verbose=False)
+                clear_caches()
+                st.success("完成")
+            except Exception as e:  # noqa: BLE001
+                st.error(f"失败（Theta Terminal 开着吗？）：{e}")
+    st.caption("也可以在终端跑：python scripts/update_data.py")
+    st.dataframe(fr, hide_index=True, use_container_width=True, height=500)
+
+
+PAGES = {"今日": page_today, "持仓与记录": page_positions, "回测": page_backtest, "个股": page_symbol, "数据": page_data}
+with st.sidebar:
+    st.title("📈 GEX 波段")
+    page = st.radio("页面", list(PAGES), label_visibility="collapsed")
+PAGES[page]()

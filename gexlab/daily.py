@@ -1,0 +1,95 @@
+"""The two daily steps of the strategy, used by scripts/swing_signals.py, scripts/swing_pick.py and the dashboard.
+
+evening()  after the close (16:15-21:00 ET): refresh daily bars, evaluate every symbol and every
+           held position -> table with action (BUY at open / SELL ... / hold / skip (earnings)).
+morning()  after ~06:45 ET with Theta Terminal: today's open GEX percentile for the BUY candidates,
+           rank by GEX + trend, mark BUY for the free slots, log to data_cache/live/swing_picks.csv.
+"""
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+
+from . import earnings, journal, store
+from .swing_live import closed_sessions, evaluate, rank_candidates
+from .universe import ALL, group_of
+
+SLOTS = 3
+EQUITY = 4000.0
+
+
+def evening(symbols=ALL, held: dict | None = None, refresh: bool = True, now=None) -> pd.DataFrame:
+    held = journal.held() if held is None else held
+    syms = list(dict.fromkeys(list(symbols) + list(held)))
+    if refresh:
+        store.update_daily(syms, verbose=False)
+    et = earnings.load()
+    rows = []
+    for s in syms:
+        d = store.load_daily(s)
+        if d.empty:
+            continue
+        d = closed_sessions(d, now)
+        if len(d) < 205:
+            continue
+        r = evaluate(s, d, held.get(s), et)
+        r["group"] = group_of(s)
+        rows.append(r)
+    return pd.DataFrame(rows)
+
+
+def open_gex(symbol: str, date: str) -> tuple[float, float]:
+    """(today's open net GEX in $B, percentile vs own last 252 days incl. today). Appends today's
+    row to daily_gex/<SYM>.csv. Needs Theta Terminal."""
+    from .data import thetadata as td
+
+    f = store.GEX / f"{symbol}.csv"
+    hist = pd.read_csv(f, index_col="date", parse_dates=True).sort_index() if f.exists() else pd.DataFrame()
+    prev = None
+    for k in range(1, 6):
+        p = (pd.Timestamp(date) - pd.offsets.BDay(k)).strftime("%Y%m%d")
+        if not td.eod_greeks(symbol, p).empty:
+            prev = p
+            break
+    r = td.daily_open_gex(symbol, date, prev) if prev else None
+    if not r:
+        return np.nan, np.nan
+    past = hist[hist.index < pd.Timestamp(date)] if len(hist) else hist
+    window = pd.concat([past["net_gex"].iloc[-251:], pd.Series([r["net_gex"]])]) if len(past) else None
+    pct = float((window <= r["net_gex"]).mean()) if window is not None and len(window) >= 60 else np.nan
+    if pd.Timestamp(date) not in hist.index:
+        row = pd.DataFrame([{k: v for k, v in r.items() if k != "date"}], index=[pd.Timestamp(date)])
+        row.index.name = "date"
+        store.GEX.mkdir(parents=True, exist_ok=True)
+        (pd.concat([hist, row]) if len(hist) else row).sort_index().to_csv(f)
+    return r["net_gex"] / 1e9, pct
+
+
+def morning(ev: pd.DataFrame, date: str | None = None, slots: int = SLOTS, equity: float = EQUITY,
+            use_gex: bool = True, held: dict | None = None, log: bool = True) -> tuple[pd.DataFrame, int]:
+    """Rank the BUY candidates of `ev` (output of evening). Returns (ranked candidates, free slots)."""
+    date = date or pd.Timestamp.now(tz="America/New_York").strftime("%Y%m%d")
+    held = journal.held() if held is None else held
+    h = ev[ev["symbol"].isin(held)] if len(ev) else ev
+    selling = set(h.loc[h["action"].str.startswith("SELL at open"), "symbol"]) if len(h) else set()
+    free = max(slots - (len(held) - len(selling)), 0)
+    c = ev[ev["action"] == "BUY at open"].copy() if len(ev) else pd.DataFrame()
+    if c.empty:
+        return c, free
+    if use_gex:
+        g = [open_gex(s, date) for s in c["symbol"]]
+        c["gex_$B"] = [round(x[0], 3) if np.isfinite(x[0]) else np.nan for x in g]
+        c["gex_pct"] = [round(x[1], 2) if np.isfinite(x[1]) else np.nan for x in g]
+    else:
+        c["gex_$B"], c["gex_pct"] = np.nan, np.nan
+    c = rank_candidates(c)
+    c["shares"] = (equity / slots // c["close"]).astype(int)
+    c["pick"] = ""
+    c.iloc[:free, c.columns.get_loc("pick")] = "BUY"
+    if log:
+        journal.LIVE.mkdir(parents=True, exist_ok=True)
+        out = c.assign(run_date=date, free_slots=free, used_gex=use_gex)[
+            ["run_date", "pick", "symbol", "score", "gex_pct", "gex_$B", "trend_pct", "rsi2", "close", "shares",
+             "free_slots", "used_gex"]]
+        out.to_csv(journal.PICKS, mode="a", header=not journal.PICKS.exists(), index=False, encoding="utf-8-sig")
+    return c, free

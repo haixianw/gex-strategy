@@ -9,7 +9,6 @@ Endpoints used (ThetaData v3 docs, checked 2026-12-03):
                                      venue 'nqb' needs a stock Standard sub, try venue='utp_cta' otherwise)
 
 Everything is cached under data_cache/thetadata/<SYMBOL>/ so each day downloads once.
-NOTE: written from the docs; not yet run against a live Terminal.
 """
 from __future__ import annotations
 
@@ -54,6 +53,9 @@ def _cached(name: str, symbol: str, fn) -> pd.DataFrame:
         except pd.errors.EmptyDataError:  # cached "no data" day (holiday / before listing)
             return pd.DataFrame()
     df = fn()
+    tail = name[-8:]
+    if df.empty and tail.isdigit() and pd.Timestamp(tail) >= pd.Timestamp.now().normalize() - pd.Timedelta(days=3):
+        return df  # recent day without data yet (OI is published ~06:30 ET): ask again next time
     f.parent.mkdir(parents=True, exist_ok=True)
     df.to_csv(f, index=False)
     return df

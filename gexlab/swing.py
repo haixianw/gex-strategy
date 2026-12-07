@@ -21,15 +21,6 @@ import pandas as pd
 from .costs import IBKRProCosts
 
 
-def daily_from_5m(bars: pd.DataFrame) -> pd.DataFrame:
-    """Regular-hours daily OHLCV from 5-minute bars (NY index) -> index = naive session date."""
-    g = bars.groupby(bars.index.date)
-    d = pd.DataFrame({"open": g["open"].first(), "high": g["high"].max(), "low": g["low"].min(),
-                      "close": g["close"].last(), "volume": g["volume"].sum()})
-    d.index = pd.to_datetime(d.index)
-    return d
-
-
 def rsi(close: pd.Series, n: int = 2) -> pd.Series:
     """Wilder RSI."""
     ch = close.diff()

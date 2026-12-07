@@ -1,16 +1,8 @@
-"""Daily swing signals after the close (the rule tested in scripts/swing_study.py).
+"""Evening step (run 16:15-21:00 ET): refresh daily bars, then BUY candidates for tomorrow's open
+and SELL signals for your positions (from data_cache/live/positions.csv or --held).
 
-BUY  tomorrow at the open : close > SMA200 and RSI(2) < 10 today
-SELL tomorrow at the open : a held symbol closed above its SMA5 today, or has been held 10 days
-Earnings rule (if data_cache/earnings/earnings.csv exists, from scripts/download_earnings.py):
-  no BUY when a report's gap day is within the next 5 sessions; a held symbol whose report gap
-  is the session after tomorrow -> SELL tomorrow before the close.
-Data: Yahoo daily bars (no TWS needed). Run after 16:15 ET; bars of sessions not yet closed are dropped.
-
-  python scripts/swing_signals.py                         # default: the 9 ETFs
-  python scripts/swing_signals.py --held SPY:2026-12-03 QQQ:2026-12-04
-  python scripts/swing_signals.py --symbols SPY QQQ NVDA
-  python scripts/swing_signals.py --stocks --broad         # 49 hot + 50 broad large caps
+  python scripts/swing_signals.py
+  python scripts/swing_signals.py --held NVDA:2026-12-03
 """
 import argparse
 import sys
@@ -19,51 +11,32 @@ from pathlib import Path
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from gexlab import earnings  # noqa: E402
-from gexlab.data import yahoo  # noqa: E402
-from gexlab.swing_live import closed_sessions, evaluate  # noqa: E402
-from gexlab.universe import BROAD, UNIVERSE  # noqa: E402
-
-ETFS = ["SPY", "QQQ", "IWM", "DIA", "SMH", "XLF", "XLE", "TLT", "GLD"]
+from gexlab import daily, earnings, journal  # noqa: E402
+from gexlab.universe import ALL  # noqa: E402
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--symbols", nargs="*", default=None)
-    ap.add_argument("--stocks", action="store_true", help="scan the whole 49-symbol universe instead of the 9 ETFs")
-    ap.add_argument("--broad", action="store_true", help="also scan the 50 BROAD large caps")
-    ap.add_argument("--all", action="store_true", help="ETFs + 49 hot + 50 broad (the set the ranking was tested on)")
-    ap.add_argument("--held", nargs="*", default=[], help="SYMBOL:YYYY-MM-DD (entry date)")
-    ap.add_argument("--entry-rsi", type=float, default=10)
-    ap.add_argument("--max-hold", type=int, default=10)
+    ap.add_argument("--held", nargs="*", default=None, help="SYMBOL:YYYY-MM-DD (default: positions.csv)")
+    ap.add_argument("--symbols", nargs="*", default=ALL)
+    ap.add_argument("--no-refresh", action="store_true", help="use cached bars")
     a = ap.parse_args()
-    if a.all:
-        a.stocks = a.broad = True
-    a.symbols = a.symbols or ((UNIVERSE if a.stocks else ETFS) + (BROAD if a.broad else []))
-    et = earnings.load()
-    if et.empty:
-        print("(no earnings table: run scripts/download_earnings.py to enable the earnings rule)")
-    held = {h.split(":")[0].upper(): pd.Timestamp(h.split(":")[1]) for h in a.held}
-
-    rows = []
-    for s in sorted(set(a.symbols) | set(held)):
-        try:
-            d = yahoo.fetch_bars(s, "1d", "2y", regular_hours_only=False)
-        except Exception as e:  # noqa: BLE001
-            print(f"{s}: {e}")
-            continue
-        d.index = pd.to_datetime(d.index.date)
-        d = closed_sessions(d)
-        row = evaluate(s, d, held.get(s), et, a.entry_rsi, a.max_hold)
-        rows.append(row)
-    out = pd.DataFrame(rows)
+    held = ({h.split(":")[0].upper(): pd.Timestamp(h.split(":")[1]) for h in a.held}
+            if a.held is not None else journal.held())
+    if earnings.load().empty:
+        print("WARNING: no earnings table -> python scripts/update_data.py --only earnings")
+    ev = daily.evening(a.symbols, held, refresh=not a.no_refresh)
     pd.set_option("display.width", 200)
-    print(out.fillna("").to_string(index=False))
-    buys = out[out["action"].str.startswith("BUY")]
-    if len(buys):
-        print(f"\nBUY candidates (most oversold first): {', '.join(buys.sort_values('rsi2')['symbol'])}")
-    print("Next morning (after ~06:45 ET, Theta Terminal running): scripts/swing_pick.py ranks these by GEX + trend.")
-    print("\nCheck the last date: if it is not today's session, Yahoo has not updated yet.")
+    print(f"last closed session: {ev['date'].max()}")
+    h = ev[ev["symbol"].isin(held)]
+    if len(h):
+        print("\n== your positions ==")
+        print(h[["symbol", "held_days", "close", "sma5", "rsi2", "next_earn_gap", "action"]].to_string(index=False))
+    c = ev[ev["action"].str.startswith(("BUY", "skip"))].sort_values("rsi2")
+    print(f"\n== candidates ({(c['action'] == 'BUY at open').sum()} BUY) ==")
+    print(c[["symbol", "group", "close", "rsi2", "trend_pct", "next_earn_gap", "action"]].to_string(index=False)
+          if len(c) else "none")
+    print("\nTomorrow after ~06:45 ET (Theta Terminal running): python scripts/swing_pick.py")
 
 
 if __name__ == "__main__":
