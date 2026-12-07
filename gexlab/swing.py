@@ -99,12 +99,13 @@ def symbol_trades(d: pd.DataFrame, entry_rsi: float = 10, exit: str = "sma5", ma
 
 def portfolio(trades: pd.DataFrame, equity: float = 4000.0, max_pos: int = 2,
               costs: IBKRProCosts | None = None, size_mult: pd.Series | None = None,
-              closes: pd.DataFrame | None = None) -> tuple[pd.DataFrame, pd.Series]:
+              closes: pd.DataFrame | None = None, rank: str = "rsi2") -> tuple[pd.DataFrame, pd.Series]:
     """Take trades in entry-date order (most oversold first) if a slot and settled cash are free.
     Each position = equity / max_pos x size_mult (capped by settled cash). Cash account: sale
-    proceeds settle the next business day. Returns (taken trades with $ P&L, daily equity)."""
+    proceeds settle the next business day. Same-day signals are taken in ascending `rank`
+    (default rsi2 = most oversold first). Returns (taken trades with $ P&L, daily equity)."""
     costs = costs or IBKRProCosts()
-    t = trades.sort_values(["entry_date", "rsi2"])
+    t = trades.sort_values(["entry_date", rank], kind="stable")
     mult = size_mult.reindex(t.index).fillna(1.0) if size_mult is not None else pd.Series(1.0, index=t.index)
     days = pd.DatetimeIndex(sorted(set(t["entry_date"]) | set(t["exit_date"])))
     if closes is not None:  # mark open positions to market every session

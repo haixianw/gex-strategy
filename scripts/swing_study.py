@@ -121,6 +121,7 @@ def main():
     ap.add_argument("--start", default="2024-01-01")
     ap.add_argument("--oos", default="2026-01-01")
     ap.add_argument("--gex-dir", default=str(ROOT / "data_cache" / "daily_gex"))
+    ap.add_argument("--random-runs", type=int, default=30, help="random-choice portfolio runs in section 4")
     ap.add_argument("--no-grid", action="store_true", help="skip the 32-variant rule grid")
     a = ap.parse_args()
     start, oos = pd.Timestamp(a.start), pd.Timestamp(a.oos)
@@ -206,6 +207,33 @@ def main():
                      "maxDD%": round(dd * 100, 1)})
     print("\n=== 3) $4,000 cash account (T+1 settlement, IBKR costs), main rule ===")
     print(pd.DataFrame(prow).to_string(index=False))
+    # 4) does the choice among same-day signals drive the result? (3 positions)
+    rng = np.random.default_rng(0)
+    srow = []
+    for ename, t in variants_t.items():
+        for name, tt in (("all signals", t), ("only GEX<0", t[t["neg"] == True])):  # noqa: E712
+            if tt.empty:
+                continue
+            tt = tt.copy()
+            for rk, label in (("rsi2", "most oversold first"), ("atr_pct", "lowest volatility first"),
+                              ("neg_atr", "highest volatility first")):
+                tt["neg_atr"] = -tt["atr_pct"]
+                tk, eq = portfolio(tt, 4000.0, 3, closes=closes, rank=rk)
+                grp = tk["group"].value_counts(normalize=True).round(2).to_dict() if len(tk) else {}
+                srow.append({"variant": f"{name} / {ename}", "choose": label, **stats(tk, eq, 4000.0),
+                             "taken_avg%": round(((tk["exit"] / tk["entry"] - 1).mean()) * 100, 2) if len(tk) else np.nan,
+                             "mix": " ".join(f"{k}:{v}" for k, v in grp.items())})
+            tots = []
+            for _ in range(a.random_runs):
+                tt["rnd"] = rng.random(len(tt))
+                tk, eq = portfolio(tt, 4000.0, 3, closes=closes, rank="rnd")
+                tots.append((eq.iloc[-1] / 4000.0 - 1) * 100 if len(eq) else np.nan)
+            q = np.nanpercentile(tots, [10, 50, 90]) if tots else [np.nan] * 3
+            srow.append({"variant": f"{name} / {ename}", "choose": f"random x{a.random_runs}",
+                         "total%": f"p10 {q[0]:.0f} / median {q[1]:.0f} / p90 {q[2]:.0f}"})
+    print("\n=== 4) 3 positions: which same-day signal to take (rsi2 / volatility / random) ===")
+    print(pd.DataFrame(srow).to_string(index=False))
+
     out = ROOT / "data_cache" / "study"
     out.mkdir(parents=True, exist_ok=True)
     for ename, t in variants_t.items():
