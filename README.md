@@ -87,3 +87,17 @@ Gamma Flip = 把价格在 ±8% 范围内平移、重新计算总 GEX 后，离�
 - `python scripts/swing_study.py --set broad|all --no-grid` reports per trade by group (ETF / hot / broad),
   earnings rule on/off and GEX sign, plus $4k portfolios. `swing_signals.py --stocks --broad` applies the
   earnings rule live.
+
+## Swing: cross-sectional pick (GEX + trend), 2026-12-07
+
+swing_study section 4 (99 symbols, earnings rule, 3 positions, $4k, 2024-01..2026-12): ranking same-day
+signals by the average of GEX percentile rank (low first) and trend rank (close/SMA200, high first) gave
++139% (DD -14%, every year positive) vs random choice median +66% and SPY +56%. Seven rankings were compared on
+the same data, so `scripts/swing_rank_check.py` checks 2/3/4 positions, GEX weights 1:2 / 1:1 / 2:1 and every
+year against the random distribution.
+
+Daily workflow:
+1. After the close (16:15-21:00 ET): `python scripts/swing_signals.py --all --held SYM:DATE ...`
+2. Morning after ~06:45 ET, Theta Terminal running: `python scripts/swing_pick.py --held SYM:DATE ...`
+   -> ranked candidates, BUY marks for the free slots, shares for equity/slots.
+3. Weekly: `python scripts/download_earnings.py` (upcoming reports) and `build_daily_gex.py` to fill GEX gaps.
