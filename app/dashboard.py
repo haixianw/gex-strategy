@@ -156,7 +156,7 @@ def page_today():
     with c1:
         st.subheader("① 收盘后（16:15–21:00）")
         if st.button("更新日线并生成信号", type="primary", use_container_width=True):
-            port = broker.LIVE if str(st.session_state.get("ib_acct", "")).startswith("真实") else broker.PAPER
+            port = int(journal.setting("ib_port", broker.PAPER))
             try:  # today's fills first, otherwise new positions get no sell signal (TWS keeps only today's fills)
                 msgs = ib_call(port, broker.sync_fills)
                 st.info("已同步 IBKR 成交：" + ("；".join(msgs) if msgs else "没有新的成交"))
@@ -262,8 +262,12 @@ def order_panel(ev: pd.DataFrame):
         st.dataframe(show[["方向", "代码", "股数", "单型", "限价", "最多花费/预计金额 $", "原因"]], hide_index=True,
                      use_container_width=True)
     c1, c2 = st.columns([1, 2])
-    acct_type = c1.radio("账户", ["模拟账户（7497）", "真实账户（7496）"], index=0, key="ib_acct")
+    saved = int(journal.setting("ib_port", broker.PAPER))
+    acct_type = c1.radio("账户（会记住你的选择）", ["模拟账户（7497）", "真实账户（7496）"],
+                         index=0 if saved == broker.PAPER else 1)
     port = broker.PAPER if acct_type.startswith("模拟") else broker.LIVE
+    if port != saved:
+        journal.set_setting("ib_port", port)
     live_ok = port == broker.PAPER or c2.checkbox("我确认要用真实账户下单")
     b = st.columns(4)
     if b[0].button("连接并检查", use_container_width=True):

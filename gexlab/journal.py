@@ -81,19 +81,36 @@ def close_position(symbol: str, exit_date, exit_price: float, reason: str = "", 
     return row
 
 
-def capital() -> float:
-    """Net money you put in (start + deposits - withdrawals). Default 4000."""
+def _settings() -> dict:
     import json
     try:
-        return float(json.loads(SETTINGS.read_text()).get("capital", 4000.0))
+        return json.loads(SETTINGS.read_text())
     except (FileNotFoundError, ValueError):
+        return {}
+
+
+def setting(key: str, default=None):
+    return _settings().get(key, default)
+
+
+def set_setting(key: str, value) -> None:
+    import json
+    d = _settings()
+    d[key] = value
+    LIVE.mkdir(parents=True, exist_ok=True)
+    SETTINGS.write_text(json.dumps(d))
+
+
+def capital() -> float:
+    """Net money you put in (start + deposits - withdrawals). Default 4000."""
+    try:
+        return float(setting("capital", 4000.0))
+    except (TypeError, ValueError):
         return 4000.0
 
 
 def set_capital(value: float) -> None:
-    import json
-    LIVE.mkdir(parents=True, exist_ok=True)
-    SETTINGS.write_text(json.dumps({"capital": float(value)}))
+    set_setting("capital", float(value))
 
 
 def account(today=None) -> dict:
