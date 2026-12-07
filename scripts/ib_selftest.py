@@ -37,25 +37,29 @@ def main() -> None:
             return
         d = store.load_daily(a.symbol)
         close = float(d["close"].iloc[-1]) if len(d) else 10.0
+        held = sorted(k for k, v in st["positions"].items() if v >= 1)
+        sc = Stock(held[0], "SMART", "USD") if held else c  # sells are tested on a stock you hold (cash account)
+        if held:
+            ib.qualifyContracts(sc)
         tests = {
-            "BUY 1 LOO (opening limit)": {"type": "LOO", "qty": 1, "limit": round(close * 1.02, 2)},
-            "SELL 1 MOO (opening market)": {"type": "MOO", "qty": 1, "limit": None},
-            "SELL 1 MOC (closing market)": {"type": "MOC", "qty": 1, "limit": None},
+            "BUY 1 LOO (opening limit)": (c, {"type": "LOO", "qty": 1, "limit": round(close * 1.02, 2)}),
+            "SELL 1 MOO (opening market)": (sc, {"type": "MOO", "qty": 1, "limit": None}),
+            "SELL 1 MOC (closing market)": (sc, {"type": "MOC", "qty": 1, "limit": None}),
         }
         ok_all = True
-        for name, r in tests.items():
+        for name, (con, r) in tests.items():
             errors.clear()
-            s = ib.whatIfOrder(c, broker._order(r))
+            s = ib.whatIfOrder(con, broker._order(r))
             ib.sleep(1)
-            comm = getattr(s, "commission", None) if s else None
+            comm = getattr(s, "commissionAndFees", None) if s else None
             good = s is not None and s != OrderState()  # empty state = TWS refused or did not answer
             msg = "; ".join(e for e in errors if not e.startswith(("2104", "2106", "2158", "2107", "2108")))
             if msg or not good:
                 ok_all = False
-                print(f"FAIL  {name} {a.symbol}: {msg or 'no answer from TWS'}")
+                print(f"FAIL  {name} {con.symbol}: {msg or 'no answer from TWS'}")
             else:
                 c_txt = f"commission ~${comm:.2f}" if comm is not None and comm < 1e9 else "accepted"
-                print(f"OK    {name} {a.symbol}: {c_txt}")
+                print(f"OK    {name} {con.symbol}: {c_txt}")
         print("\nNothing was sent (what-if only)." + ("  All order types accepted." if ok_all else
               "  Some checks failed: paste this output."))
         print("Note: a SELL what-if for a stock you do not hold may be refused in a cash account; that is expected.")
