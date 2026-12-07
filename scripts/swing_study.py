@@ -109,6 +109,26 @@ def build_main(daily, gex, start, oos, earn_table=None):
     return t
 
 
+RANKS = [("rsi2", "most oversold (RSI2)"), ("atr_pct", "lowest volatility"),
+         ("s_gex", "lowest GEX"), ("s_trend", "strongest trend"),
+         ("s_gex_rsi", "GEX + RSI2"), ("s_gex_trend", "GEX + trend"), ("s_all", "GEX + RSI2 + trend")]
+
+
+def add_rank_scores(t: pd.DataFrame) -> pd.DataFrame:
+    """Per entry day, percentile-rank each candidate (0 = best) and average the ranks."""
+    t = t.copy()
+    by = t.groupby("entry_date")
+    r_gex = by["pct"].rank(pct=True).fillna(1.0)
+    r_rsi = by["rsi2"].rank(pct=True)
+    r_trend = by["trend_pct"].rank(pct=True, ascending=False)
+    t["s_gex"] = r_gex
+    t["s_trend"] = r_trend
+    t["s_gex_rsi"] = (r_gex + r_rsi) / 2
+    t["s_gex_trend"] = (r_gex + r_trend) / 2
+    t["s_all"] = (r_gex + r_rsi + r_trend) / 3
+    return t
+
+
 def group_of(s: str) -> str:
     return "ETF" if s in ETFS else ("broad stock" if s in BROAD else "hot stock")
 
@@ -214,10 +234,8 @@ def main():
         for name, tt in (("all signals", t), ("only GEX<0", t[t["neg"] == True])):  # noqa: E712
             if tt.empty:
                 continue
-            tt = tt.copy()
-            for rk, label in (("rsi2", "most oversold first"), ("atr_pct", "lowest volatility first"),
-                              ("neg_atr", "highest volatility first")):
-                tt["neg_atr"] = -tt["atr_pct"]
+            tt = add_rank_scores(tt)
+            for rk, label in RANKS:
                 tk, eq = portfolio(tt, 4000.0, 3, closes=closes, rank=rk)
                 grp = tk["group"].value_counts(normalize=True).round(2).to_dict() if len(tk) else {}
                 srow.append({"variant": f"{name} / {ename}", "choose": label, **stats(tk, eq, 4000.0),
@@ -231,7 +249,9 @@ def main():
             q = np.nanpercentile(tots, [10, 50, 90]) if tots else [np.nan] * 3
             srow.append({"variant": f"{name} / {ename}", "choose": f"random x{a.random_runs}",
                          "total%": f"p10 {q[0]:.0f} / median {q[1]:.0f} / p90 {q[2]:.0f}"})
-    print("\n=== 4) 3 positions: which same-day signal to take (rsi2 / volatility / random) ===")
+    print("\n=== 4) 3 positions: cross-sectional choice among same-day signals (lower score = bought first) ===")
+    print("   GEX rank = own trailing-252d percentile at the entry open (no GEX -> last); trend = close/SMA200-1;")
+    print("   scores are re-ranked among that day's signals only. Compare the yearly columns, not just total%.")
     print(pd.DataFrame(srow).to_string(index=False))
 
     out = ROOT / "data_cache" / "study"

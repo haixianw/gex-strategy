@@ -91,7 +91,7 @@ def symbol_trades(d: pd.DataFrame, entry_rsi: float = 10, exit: str = "sma5", ma
             break
         rows.append({"signal_date": idx[i], "entry_date": idx[e], "exit_date": idx[exit_day],
                      "entry": entry, "exit": exit_px, "reason": reason, "rsi2": r2[i],
-                     "atr_pct": atr[i] / c[i], "hold_days": exit_day - e,
+                     "atr_pct": atr[i] / c[i], "trend_pct": c[i] / sma_t[i] - 1, "hold_days": exit_day - e,
                      "ret": exit_px / entry - 1})
         i = exit_day  # next signal can come from the exit day's close onwards
     return pd.DataFrame(rows)
