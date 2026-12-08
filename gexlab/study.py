@@ -85,10 +85,10 @@ def add_rank_scores(t: pd.DataFrame) -> pd.DataFrame:
 
 
 def run(trades: pd.DataFrame, daily: dict, slots: int = 3, ranking: str = DEFAULT_RANKING,
-        equity: float = 4000.0) -> tuple[pd.DataFrame, pd.Series]:
+        equity: float = 4000.0, topup: float = 0.0) -> tuple[pd.DataFrame, pd.Series]:
     closes = pd.DataFrame({s: d["close"] for s, d in daily.items()})
     col = RANKINGS.get(ranking, ranking)
-    return portfolio(trades, equity, slots, closes=closes, rank=col)
+    return portfolio(trades, equity, slots, closes=closes, rank=col, topup=topup)
 
 
 def random_runs(trades: pd.DataFrame, daily: dict, slots: int = 3, runs: int = 30, equity: float = 4000.0,

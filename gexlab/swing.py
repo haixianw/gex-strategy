@@ -90,11 +90,14 @@ def symbol_trades(d: pd.DataFrame, entry_rsi: float = 10, exit: str = "sma5", ma
 
 def portfolio(trades: pd.DataFrame, equity: float = 4000.0, max_pos: int = 2,
               costs: IBKRProCosts | None = None, size_mult: pd.Series | None = None,
-              closes: pd.DataFrame | None = None, rank: str = "rsi2") -> tuple[pd.DataFrame, pd.Series]:
+              closes: pd.DataFrame | None = None, rank: str = "rsi2", topup: float = 0.0
+              ) -> tuple[pd.DataFrame, pd.Series]:
     """Take trades in entry-date order (most oversold first) if a slot and settled cash are free.
     Each position = equity / max_pos x size_mult (capped by settled cash). Cash account: sale
     proceeds settle the next business day. Same-day signals are taken in ascending `rank`
-    (default rsi2 = most oversold first). Returns (taken trades with $ P&L, daily equity)."""
+    (default rsi2 = most oversold first). topup > 0: after today's entries, leftover settled cash buys
+    one more share of today's new positions in rank order (round robin), each capped at
+    (1 + topup) x its target size. Returns (taken trades with $ P&L, daily equity)."""
     costs = costs or IBKRProCosts()
     t = trades.sort_values(["entry_date", rank], kind="stable")
     mult = size_mult.reindex(t.index).fillna(1.0) if size_mult is not None else pd.Series(1.0, index=t.index)
@@ -139,8 +142,23 @@ def portfolio(trades: pd.DataFrame, equity: float = 4000.0, max_pos: int = 2,
                 if sh <= 0:
                     continue
             cash -= basis
-            open_pos.append({**r.to_dict(), "shares": sh, "cost_basis": basis,
+            open_pos.append({**r.to_dict(), "shares": sh, "cost_basis": basis, "target": total / max_pos * mult.at[j],
                              "costs": costs.total(sh, r["entry"], "buy") + costs.total(sh, r["exit"], "sell")})
+        if topup > 0:
+            new = [p for p in open_pos if p["entry_date"] == dt]
+            added = True
+            while new and added:
+                added = False
+                for p in new:
+                    px = p["entry"]
+                    extra = px + costs.total(p["shares"] + 1, px, "buy") - costs.total(p["shares"], px, "buy")
+                    if extra <= cash and (p["shares"] + 1) * px <= p["target"] * (1 + topup):
+                        p["shares"] += 1
+                        p["cost_basis"] += extra
+                        cash -= extra
+                        added = True
+            for p in new:
+                p["costs"] = costs.total(p["shares"], p["entry"], "buy") + costs.total(p["shares"], p["exit"], "sell")
         if closes is not None and dt in closes.index:
             mv = sum(p["shares"] * closes.at[dt, p["symbol"]] for p in open_pos)
         else:
