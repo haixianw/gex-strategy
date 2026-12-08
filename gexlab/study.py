@@ -143,3 +143,30 @@ def stats(tk: pd.DataFrame, eq: pd.Series, start_eq: float = 4000.0) -> dict:
             "sharpe": round(dr.mean() / dr.std() * np.sqrt(252), 2) if dr.std() > 0 else np.nan,
             "costs$": round(tk["costs"].sum(), 0), "worst$": round(tk["pnl"].min(), 0),
             **{f"{y}%": round(v, 1) for y, v in year_returns(eq, start_eq).items()}}
+
+
+def utilization(tk: pd.DataFrame, trades: pd.DataFrame, sessions: pd.DatetimeIndex, eq: pd.Series,
+                slots: int = 3) -> pd.DataFrame:
+    """Per year: how full the portfolio was. A position counts on session d if entry_date <= d < exit_date.
+    Also how many BUY signals the rule produced per session (before ranking / free slots)."""
+    sessions = pd.DatetimeIndex(sorted(sessions))
+    n = pd.Series(0, index=sessions)
+    inv = pd.Series(0.0, index=sessions)
+    for r in tk.itertuples():
+        m = (sessions >= r.entry_date) & (sessions < r.exit_date)
+        n[m] += 1
+        inv[m] += r.shares * r.entry
+    sig = trades.groupby("entry_date").size().reindex(sessions, fill_value=0)
+    eqd = eq.reindex(sessions).ffill()
+    rows = []
+    for y, idx in [(y, sessions[sessions.year == y]) for y in sorted(set(sessions.year))] + [("all", sessions)]:
+        k, s = n[idx], sig[idx]
+        row = {"year": y, "sessions": len(idx), "avg_positions": round(k.mean(), 2)}
+        for j in range(slots + 1):
+            row[f"{j} held %"] = round((k == j).mean() * 100, 1)
+        row["invested % of equity"] = round((inv[idx] / eqd[idx]).mean() * 100, 1)
+        row["days with >=1 signal %"] = round((s > 0).mean() * 100, 1)
+        row["signals/day (when any)"] = round(s[s > 0].mean(), 2) if (s > 0).any() else 0.0
+        row["free slot & no signal %"] = round(((k < slots) & (s == 0)).mean() * 100, 1)
+        rows.append(row)
+    return pd.DataFrame(rows)
