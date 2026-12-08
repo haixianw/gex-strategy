@@ -92,14 +92,14 @@ def run(trades: pd.DataFrame, daily: dict, slots: int = 3, ranking: str = DEFAUL
 
 
 def random_runs(trades: pd.DataFrame, daily: dict, slots: int = 3, runs: int = 30, equity: float = 4000.0,
-                seed: int = 1) -> list[pd.Series]:
+                seed: int = 1, topup: float = 0.0) -> list[pd.Series]:
     closes = pd.DataFrame({s: d["close"] for s, d in daily.items()})
     rng = np.random.default_rng(seed)
     t = trades.copy()
     out = []
     for _ in range(runs):
         t["rnd"] = rng.random(len(t))
-        out.append(portfolio(t, equity, slots, closes=closes, rank="rnd")[1])
+        out.append(portfolio(t, equity, slots, closes=closes, rank="rnd", topup=topup)[1])
     return out
 
 

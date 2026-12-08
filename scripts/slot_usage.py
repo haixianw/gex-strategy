@@ -24,6 +24,7 @@ def main() -> None:
     ap.add_argument("--start", default="2024-01-01")
     ap.add_argument("--slots", nargs="*", type=int, default=[3])
     ap.add_argument("--topups", nargs="*", type=float, default=[0.0, 0.25, 0.5, 1.0])
+    ap.add_argument("--runs", type=int, default=30, help="random-choice runs per top-up level (same seeds)")
     a = ap.parse_args()
     daily, gex = study.load_universe(ALL)
     et = earnings.load()
@@ -50,6 +51,18 @@ def main() -> None:
                                                    "worst$", "costs$")}})
         print(f"\n=== {k} slots: leftover-cash top-up ===")
         print(pd.DataFrame(rows).to_string(index=False))
+        if a.runs:
+            base, rr = None, []
+            for tu in a.topups:  # same random picks for every level -> isolates the sizing effect
+                tot = pd.Series([(e.iloc[-1] / 4000 - 1) * 100 for e in study.random_runs(t, daily, k, a.runs, topup=tu)])
+                dd = pd.Series([((e / e.cummax()) - 1).min() * 100 for e in study.random_runs(t, daily, k, a.runs, topup=tu)])
+                base = tot if base is None else base
+                rr.append({"top-up": "none (now)" if tu == 0 else f"up to +{tu:.0%}", "p10 total%": round(tot.quantile(.1), 1),
+                           "median total%": round(tot.median(), 1), "p90 total%": round(tot.quantile(.9), 1),
+                           "median maxDD%": round(dd.median(), 1),
+                           "beats none in same run %": round((tot > base).mean() * 100, 0) if tu else ""})
+            print(f"\n=== {k} slots: top-up with RANDOM same-day choice, {a.runs} runs (is the gain robust?) ===")
+            print(pd.DataFrame(rr).to_string(index=False))
 
 
 if __name__ == "__main__":
