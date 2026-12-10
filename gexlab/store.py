@@ -63,7 +63,7 @@ def update_gex(symbols, start: str = "2023-01-01", end: str | None = None, worke
         new = td.daily_gex_history(s, a, end, verbose=False)
         if len(new):
             new.index = pd.to_datetime(new.index)
-            out = pd.concat([old, new])
+            out = pd.concat([x.dropna(axis=1, how="all") for x in (old, new) if len(x)])
             out = out[~out.index.duplicated(keep="last")].sort_index()
             out.index.name = "date"
             out.to_csv(f)
