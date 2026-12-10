@@ -39,3 +39,11 @@ def test_read_evening_keeps_empty_action(tmp_path):
     ev = daily.read_evening(f)
     assert list(ev["action"]) == ["", "BUY at open"]
     assert len(ev[ev["action"].str.startswith(("BUY", "skip"))]) == 1
+
+
+def test_market_filter_blocks_entries_not_exits():
+    c = np.r_[np.linspace(100, 130, 210), [127, 124, 121]]
+    idx = pd.bdate_range("2025-01-01", periods=len(c))
+    d = pd.DataFrame({"open": c, "high": c * 1.01, "low": c * 0.99, "close": c}, index=idx)
+    assert evaluate("X", d, market_up=False)["action"].startswith("skip (market")
+    assert evaluate("X", d, held_since=idx[-3], market_up=False)["action"] == "hold"

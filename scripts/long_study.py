@@ -1,5 +1,6 @@
-"""The swing rule over ~10 years (2016-now), WITHOUT GEX (GEX history starts 2023) and without the
-earnings rule (earnings calendar only covers recent years). Answers: how does the rule behave in
+"""The swing rule over ~10 years (2016-now). By default WITHOUT GEX and without the earnings rule;
+--gex / --earnings use them once their history has been filled (update_data.py --from 2017-01-01).
+"trend first" = rank by trend, or by GEX + trend with --gex. Answers: how does the rule behave in
 2018 Q4, the 2020 crash and the 2022 bear market?
     python scripts/long_study.py --download     # first time: 10 years of Yahoo daily bars (overwrites, ~2 min)
     python scripts/long_study.py
@@ -16,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
-from gexlab import store, study  # noqa: E402
+from gexlab import earnings, store, study  # noqa: E402
 from gexlab.universe import ALL  # noqa: E402
 
 
@@ -27,19 +28,25 @@ def main() -> None:
     ap.add_argument("--slots", type=int, default=3)
     ap.add_argument("--runs", type=int, default=30)
     ap.add_argument("--market-filter", action="store_true", help="enter only when SPY > its SMA200")
+    ap.add_argument("--earnings", action="store_true", help="use the earnings rule (needs history: update_data --from)")
+    ap.add_argument("--gex", action="store_true", help="rank by GEX + trend (needs GEX history: update_data --from)")
     a = ap.parse_args()
     if a.download:
         bad = store.update_daily(ALL, range_="10y", verbose=False)
         print("download failed:", bad or "none")
-    daily, _ = study.load_universe(ALL)
+    daily, gex = study.load_universe(ALL)
+    et = earnings.load() if a.earnings else None
+    if et is not None:
+        print(f"earnings table from {pd.to_datetime(et['date']).min():%Y-%m-%d}")
+    if a.gex:
+        print(f"GEX history from {min(g.index.min() for g in gex.values()):%Y-%m-%d} "
+              f"(percentile needs ~1 year before it is used)")
+    else:
+        gex = {}
     first = {s: d.index[0] for s, d in daily.items()}
-    t = study.build_trades(daily, {}, a.start, None, "2026-01-01")
+    t = study.build_trades(daily, gex, a.start, et, "2026-01-01", market_filter=a.market_filter)
     t["year"] = t["entry_date"].dt.year
     pd.set_option("display.width", 250)
-    if a.market_filter:  # only enter when SPY closed above its SMA200 on the signal day
-        spy = daily["SPY"]["close"]
-        up = (spy > spy.rolling(200).mean()).shift(1)
-        t = study.add_rank_scores(t[up.reindex(t["entry_date"]).fillna(False).values].reset_index(drop=True))
     t0 = min(first.values())
     late = sorted(s for s, f in first.items() if f > t0 + pd.Timedelta(days=30))
     print(f"{len(daily)} symbols, {len(t)} rule trades from {a.start}; "
@@ -54,7 +61,8 @@ def main() -> None:
 
     k = a.slots
     res = {}
-    for lab, col in (("trend first", "s_trend"), ("most oversold first", "rsi2")):
+    main_col = "s_gex_trend" if a.gex else "s_trend"
+    for lab, col in (("trend first", main_col), ("most oversold first", "rsi2")):
         tk, eq = study.run(t, daily, k, col)
         res[lab] = eq
     rnd = study.random_runs(t, daily, k, a.runs)

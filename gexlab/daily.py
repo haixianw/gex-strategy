@@ -15,6 +15,18 @@ from .swing_live import closed_sessions, evaluate, rank_candidates
 from .universe import ALL, group_of
 
 SLOTS = 3
+MARKET_FILTER = True  # no new entries while SPY closed below its SMA200 (10-year test 2026-12-10)
+
+
+def market_up(now=None) -> bool | None:
+    """SPY above its SMA200 at the last CLOSED session (None if SPY bars are missing)."""
+    d = store.load_daily("SPY")
+    if d.empty:
+        return None
+    d = closed_sessions(d, now)
+    if len(d) < 200:
+        return None
+    return bool(d["close"].iloc[-1] > d["close"].rolling(200).mean().iloc[-1])
 
 
 def read_evening(f=None) -> pd.DataFrame:
@@ -32,6 +44,8 @@ def evening(symbols=ALL, held: dict | None = None, refresh: bool = True, now=Non
     if refresh:
         store.update_daily(syms, verbose=False)
     et = earnings.load()
+    up = market_up(now) if MARKET_FILTER else True
+    up = True if up is None else up
     rows = []
     for s in syms:
         d = store.load_daily(s)
@@ -40,10 +54,11 @@ def evening(symbols=ALL, held: dict | None = None, refresh: bool = True, now=Non
         d = closed_sessions(d, now)
         if len(d) < 205:
             continue
-        r = evaluate(s, d, held.get(s), et)
+        r = evaluate(s, d, held.get(s), et, market_up=up)
         r["group"] = group_of(s)
         rows.append(r)
     out = pd.DataFrame(rows)
+    out.attrs["market_up"] = up
     if len(out):
         out["action"] = out["action"].fillna("")
         out["next_earn_gap"] = out["next_earn_gap"].fillna("")

@@ -27,15 +27,17 @@ def main():
     ap.add_argument("--runs", type=int, default=30)
     ap.add_argument("--no-earnings", action="store_true")
     ap.add_argument("--symbols", nargs="*", default=ALL)
+    ap.add_argument("--no-market-filter", action="store_true", help="also enter when SPY < SMA200")
     a = ap.parse_args()
     daily, gex = study.load_universe(a.symbols)
     et = None if a.no_earnings else earnings.load()
     if et is not None and et.empty:
         print("no earnings table (python scripts/update_data.py) -> without the earnings rule")
         et = None
-    t = study.build_trades(daily, gex, a.start, et, a.oos)
+    t = study.build_trades(daily, gex, a.start, et, a.oos, market_filter=not a.no_market_filter)
     print(f"{len(daily)} symbols with bars, {len(gex)} with GEX, {len(t)} trades, "
-          f"earnings rule {'on' if et is not None else 'off'}")
+          f"earnings rule {'on' if et is not None else 'off'}, "
+          f"market filter {'off' if a.no_market_filter else 'on (SPY > SMA200)'}")
     pd.set_option("display.width", 250)
 
     rows = []

@@ -28,8 +28,9 @@ def closed_sessions(d: pd.DataFrame, now: pd.Timestamp | None = None) -> pd.Data
 
 def evaluate(symbol: str, d: pd.DataFrame, held_since: pd.Timestamp | None = None,
              earn_table: pd.DataFrame | None = None, entry_rsi: float = 10, max_hold: int = 10,
-             earn_skip: int = 5) -> dict:
-    """d = daily OHLC of CLOSED sessions. Returns a row dict with 'action'."""
+             earn_skip: int = 5, market_up: bool = True) -> dict:
+    """d = daily OHLC of CLOSED sessions. Returns a row dict with 'action'.
+    market_up=False (SPY closed below its SMA200): no new entries, exits unchanged."""
     d = add_indicators(d, 200)
     r = d.iloc[-1]
     last = d.index[-1]
@@ -56,7 +57,10 @@ def evaluate(symbol: str, d: pd.DataFrame, held_since: pd.Timestamp | None = Non
         else:
             row["action"] = "hold"
     elif np.isfinite(r["sma_trend"]) and r["close"] > r["sma_trend"] and r["rsi2"] < entry_rsi:
-        row["action"] = "BUY at open" if to_gap > earn_skip else f"skip (earnings within {earn_skip} sessions)"
+        if not market_up:
+            row["action"] = "skip (market: SPY below SMA200)"
+        else:
+            row["action"] = "BUY at open" if to_gap > earn_skip else f"skip (earnings within {earn_skip} sessions)"
     return row
 
 

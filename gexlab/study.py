@@ -42,7 +42,8 @@ def load_universe(symbols) -> tuple[dict, dict]:
 
 
 def build_trades(daily: dict, gex: dict, start="2024-01-01", earn_table: pd.DataFrame | None = None,
-                 oos="2026-01-01", entry_rsi: float = 10, max_hold: int = 10) -> pd.DataFrame:
+                 oos="2026-01-01", entry_rsi: float = 10, max_hold: int = 10,
+                 market_filter: bool = False) -> pd.DataFrame:
     """Every rule trade of every symbol (one position per symbol), with GEX at the entry open
     and the cross-sectional rank scores."""
     parts = []
@@ -55,6 +56,10 @@ def build_trades(daily: dict, gex: dict, start="2024-01-01", earn_table: pd.Data
         return pd.DataFrame()
     t = pd.concat(parts, ignore_index=True)
     t = t[t["entry_date"] >= pd.Timestamp(start)].reset_index(drop=True)
+    spy = daily.get("SPY") if "SPY" in daily else (store.load_daily("SPY") if market_filter else None)
+    if market_filter and spy is not None and len(spy):  # enter only if SPY closed above its SMA200 on the signal day
+        up = market_up_series(spy).shift(1)
+        t = t[up.reindex(t["entry_date"]).fillna(False).astype(bool).values].reset_index(drop=True)
     pct, net = [], []
     for s, dt in zip(t["symbol"], t["entry_date"]):
         g = gex.get(s)
@@ -66,6 +71,12 @@ def build_trades(daily: dict, gex: dict, start="2024-01-01", earn_table: pd.Data
     t["neg"] = t["net_gex"] < 0
     t["period"] = np.where(t["entry_date"] >= pd.Timestamp(oos), "OOS", "IS")
     return add_rank_scores(t)
+
+
+def market_up_series(spy: pd.DataFrame, n: int = 200) -> pd.Series:
+    """True on sessions where SPY closed above its n-day SMA (the market filter)."""
+    c = spy["close"]
+    return c > c.rolling(n).mean()
 
 
 def add_rank_scores(t: pd.DataFrame) -> pd.DataFrame:

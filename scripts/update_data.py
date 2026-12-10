@@ -4,6 +4,10 @@
   python scripts/update_data.py --no-gex     # without Theta Terminal
   python scripts/update_data.py --only bars
 GEX: appends the missing days per symbol; a new symbol is built from 2023-01-01 (slow, resumable).
+
+History back to 2017 (for the long backtest; GEX takes many hours, can be stopped and restarted):
+  python scripts/update_data.py --only earnings --from 2016-06-01
+  python scripts/update_data.py --only gex --from 2017-01-01
 """
 import argparse
 import sys
@@ -21,6 +25,7 @@ def main():
     ap.add_argument("--only", choices=["bars", "earnings", "gex"])
     ap.add_argument("--no-gex", action="store_true")
     ap.add_argument("--symbols", nargs="*", default=ALL)
+    ap.add_argument("--from", dest="since", help="also fill history back to this date (earnings, GEX)")
     a = ap.parse_args()
     do = {a.only} if a.only else {"bars", "earnings"} | (set() if a.no_gex else {"gex"})
     if "bars" in do:
@@ -30,10 +35,12 @@ def main():
     if "earnings" in do:
         print("== earnings dates (Nasdaq)")
         end = (pd.Timestamp.now() + pd.Timedelta(days=45)).strftime("%Y-%m-%d")
-        df = earnings.download_calendar("2023-01-01", end, verbose=False)
+        df = earnings.download_calendar(a.since or "2023-01-01", end, verbose=False)
         print(f"   {len(df)} reports in table")
     if "gex" in do:
         print("== open GEX (ThetaData; Theta Terminal must be running)")
+        if a.since:
+            store.backfill_gex(a.symbols, a.since)
         store.update_gex(a.symbols)
     print(store.freshness(a.symbols).groupby(["last_bar", "last_gex"]).size().rename("symbols").to_string())
 

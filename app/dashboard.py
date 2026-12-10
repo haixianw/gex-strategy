@@ -38,6 +38,8 @@ def cn_action(a: str) -> str:
         return "明天收盘前卖出（财报）"
     if a.startswith("SELL at open ("):
         return "开盘卖出（满 10 天）"
+    if a.startswith("skip (market"):
+        return "跳过（大盘：SPY 在 200 日线下方）"
     if a.startswith("skip"):
         return "跳过（5 天内财报）"
     return a
@@ -55,21 +57,22 @@ def earn_table() -> pd.DataFrame:
 
 
 @st.cache_data(ttl=3600, show_spinner="生成全部规则交易 …")
-def trades(symbols: tuple, start: str, use_earnings: bool) -> pd.DataFrame:
+def trades(symbols: tuple, start: str, use_earnings: bool, market: bool = True) -> pd.DataFrame:
     d, g = universe(symbols)
-    return study.build_trades(d, g, start, earn_table() if use_earnings else None)
+    return study.build_trades(d, g, start, earn_table() if use_earnings else None, market_filter=market)
 
 
 @st.cache_data(ttl=3600, show_spinner="模拟 4000 美元账户 …")
-def backtest(symbols: tuple, start: str, use_earnings: bool, slots: int, ranking: str):
+def backtest(symbols: tuple, start: str, use_earnings: bool, slots: int, ranking: str, market: bool = True):
     d, _ = universe(symbols)
-    return study.run(trades(symbols, start, use_earnings), d, slots, ranking)
+    return study.run(trades(symbols, start, use_earnings, market), d, slots, ranking)
 
 
 @st.cache_data(ttl=3600, show_spinner="随机选股对照 …")
-def random_band(symbols: tuple, start: str, use_earnings: bool, slots: int, runs: int) -> pd.DataFrame:
+def random_band(symbols: tuple, start: str, use_earnings: bool, slots: int, runs: int,
+                market: bool = True) -> pd.DataFrame:
     d, _ = universe(symbols)
-    eqs = study.random_runs(trades(symbols, start, use_earnings), d, slots, runs)
+    eqs = study.random_runs(trades(symbols, start, use_earnings, market), d, slots, runs)
     return pd.concat(eqs, axis=1).ffill()
 
 
@@ -149,7 +152,7 @@ def equity_chart(eq: pd.Series, spy: pd.Series | None, band: pd.DataFrame | None
 # ---------------------------------------------------------------- pages
 def page_today():
     st.header("今日")
-    st.caption("规则：收盘 > SMA200 且 RSI(2) < 10 → 次日开盘买；收盘 > SMA5 或满 10 天 → 次日开盘卖；"
+    st.caption("规则：SPY 在 200 日线上方时，收盘 > SMA200 且 RSI(2) < 10 → 次日开盘买；收盘 > SMA5 或满 10 天 → 次日开盘卖；"
                "财报前 5 天不买、持仓在财报前一天收盘卖。同一天多个信号按 GEX 分位 + 趋势排名，持 3 只。")
     held = journal.held()
     c1, c2 = st.columns(2)
@@ -187,7 +190,10 @@ def page_today():
         st.info("还没有信号。收盘后点 ①。")
         return
     ev = daily.read_evening(f)
-    st.caption(f"信号基于 {ev['date'].max()} 收盘")
+    mk = daily.market_up()
+    st.caption(f"信号基于 {ev['date'].max()} 收盘　大盘过滤："
+               + ("SPY 在 200 日线上方，可以开新仓" if mk else "⚠️ SPY 在 200 日线下方，不开新仓（持仓照常卖）"
+                  if mk is not None else "没有 SPY 日线"))
     h = ev[ev["symbol"].isin(held)].reindex(
         columns=["symbol", "date", "close", "sma5", "rsi2", "held_days", "next_earn_gap", "action"])
     st.subheader("持仓")
@@ -403,6 +409,7 @@ def page_backtest():
         slots = st.slider("持仓数", 1, 5, 3)
         ranking = st.selectbox("同一天多个信号怎么选", list(study.RANKINGS), index=0)
         use_e = st.toggle("避开财报", value=True)
+        use_m = st.toggle("大盘过滤（SPY 在 200 日线上方才买）", value=True)
         runs = st.slider("随机选股对照次数", 0, 50, 20, step=10)
     syms = tuple(s for g in groups for s in GROUPS[g])
     if not syms:
@@ -412,7 +419,7 @@ def page_backtest():
         st.warning("没有财报数据（数据页更新），本次不避开财报。")
         use_e = False
     start_s = str(start)
-    tk, eq = backtest(syms, start_s, use_e, slots, ranking)
+    tk, eq = backtest(syms, start_s, use_e, slots, ranking, use_m)
     if eq.empty:
         st.warning("没有数据，先到「数据」页更新。")
         return
@@ -422,7 +429,7 @@ def page_backtest():
     if len(sd):
         s = sd["close"][sd.index >= pd.Timestamp(start_s)]
         spy = s / s.iloc[0] * 4000
-    band = random_band(syms, start_s, use_e, slots, runs) if runs else None
+    band = random_band(syms, start_s, use_e, slots, runs, use_m) if runs else None
     stt = study.stats(tk, eq)
     m = st.columns(7)
     m[0].metric("总收益", f"{stt['total%']:+.1f}%",

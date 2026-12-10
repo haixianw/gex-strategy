@@ -25,15 +25,17 @@ def main() -> None:
     ap.add_argument("--slots", nargs="*", type=int, default=[3])
     ap.add_argument("--topups", nargs="*", type=float, default=[0.0, 0.25, 0.5, 1.0])
     ap.add_argument("--runs", type=int, default=30, help="random-choice runs per top-up level (same seeds)")
+    ap.add_argument("--no-market-filter", action="store_true", help="also enter when SPY < SMA200")
     a = ap.parse_args()
     daily, gex = study.load_universe(ALL)
     et = earnings.load()
     et = None if et.empty else et
-    t = study.build_trades(daily, gex, a.start, et, "2026-01-01")
+    t = study.build_trades(daily, gex, a.start, et, "2026-01-01", market_filter=not a.no_market_filter)
     ref = daily["SPY"] if "SPY" in daily else next(iter(daily.values()))
     sessions = ref.index[ref.index >= pd.Timestamp(a.start)]
     pd.set_option("display.width", 250)
-    print(f"{len(daily)} symbols, {len(t)} rule trades, earnings rule {'on' if et is not None else 'off'}")
+    print(f"{len(daily)} symbols, {len(t)} rule trades, earnings rule {'on' if et is not None else 'off'}, "
+          f"market filter {'off' if a.no_market_filter else 'on (SPY > SMA200)'}")
     for k in a.slots:
         tk, eq = study.run(t, daily, k)
         print(f"\n=== {k} slots, ranking {study.DEFAULT_RANKING} ===")

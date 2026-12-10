@@ -20,7 +20,7 @@ GEX = CACHE / "daily_gex"
 LIVE = CACHE / "live"
 
 
-def update_daily(symbols, range_: str = "5y", verbose: bool = True) -> list[str]:
+def update_daily(symbols, range_: str = "10y", verbose: bool = True) -> list[str]:
     """Download daily bars from Yahoo for each symbol (overwrites). Returns failed symbols."""
     from .data import yahoo
 
@@ -69,6 +69,35 @@ def update_gex(symbols, start: str = "2023-01-01", end: str | None = None, worke
             out.to_csv(f)
             if verbose:
                 print(f"   +{len(new)} days, last {out.index.max():%Y-%m-%d}")
+
+
+def backfill_gex(symbols, start: str = "2017-01-01", workers: int = 4, verbose: bool = True) -> None:
+    """Extend daily_gex/<SYM>.csv BACKWARDS to `start` (ThetaData; Theta Terminal running).
+    Resumable: each finished symbol is saved; downloaded days stay in the ThetaData cache."""
+    from .data import thetadata as td
+
+    GEX.mkdir(parents=True, exist_ok=True)
+    for i, s in enumerate(symbols, 1):
+        f = GEX / f"{s}.csv"
+        old = pd.read_csv(f, index_col="date", parse_dates=True).sort_index() if f.exists() else pd.DataFrame()
+        first_old = old.index.min() if len(old) else pd.Timestamp.now().normalize()
+        a = pd.Timestamp(start)
+        b = first_old - pd.Timedelta(days=1)
+        if a > b - pd.Timedelta(days=5):
+            continue
+        if verbose:
+            print(f"== [{i}/{len(symbols)}] {s}: GEX {a:%Y-%m-%d} .. {b:%Y-%m-%d}", flush=True)
+        td.prefetch_daily(s, a.strftime("%Y%m%d"), b.strftime("%Y%m%d"), workers=workers, verbose=False)
+        new = td.daily_gex_history(s, a.strftime("%Y%m%d"), b.strftime("%Y%m%d"), verbose=False)
+        if len(new):
+            new.index = pd.to_datetime(new.index)
+            out = pd.concat([new, old]) if len(old) else new
+            out = out[~out.index.duplicated(keep="last")].sort_index()
+            out.index.name = "date"
+            out.to_csv(f)
+        if verbose:
+            print(f"   +{len(new)} days (first {new.index.min():%Y-%m-%d})" if len(new) else
+                  "   no data (not listed yet / no options then)", flush=True)
 
 
 def load_daily(symbol: str) -> pd.DataFrame:
