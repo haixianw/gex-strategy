@@ -15,7 +15,35 @@ import streamlit as st
 from plotly.subplots import make_subplots
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+
+def _reload_changed_gexlab() -> None:
+    """Streamlit keeps imported modules across reruns, so after `git pull` the page would mix new
+    dashboard code with old gexlab code. Reload every gexlab module whose file changed (deps first)."""
+    import importlib
+
+    mods = sorted((m for n, m in list(sys.modules.items()) if n.startswith("gexlab") and getattr(m, "__file__", None)),
+                  key=lambda m: m.__name__.count("."), reverse=True)
+    seen = _MTIMES
+    changed = False
+    for m in mods:
+        t = Path(m.__file__).stat().st_mtime
+        if seen.get(m.__name__, t) != t:
+            changed = True
+        seen[m.__name__] = t
+    if changed:
+        order = ["universe", "costs", "regime", "bs", "gex", "data", "store", "earnings", "journal", "swing",
+                 "swing_live", "study", "daily", "broker", "intraday"]
+        for name in sorted(sys.modules, key=lambda n: next((i for i, o in enumerate(order) if f".{o}" in n), 99)):
+            if name.startswith("gexlab.") and getattr(sys.modules[name], "__file__", None):
+                importlib.reload(sys.modules[name])
+        st.cache_data.clear()
+
+
+_MTIMES: dict = sys.modules.setdefault("_gexlab_mtimes", type(sys)("_gexlab_mtimes")).__dict__.setdefault("d", {})
 from gexlab import broker, daily, earnings, intraday, journal, store, study  # noqa: E402
+
+_reload_changed_gexlab()  # first run: remembers file times; later reruns: reloads what changed
 from gexlab.swing import add_indicators  # noqa: E402
 from gexlab.universe import ALL, BROAD, ETFS, HOT  # noqa: E402
 
