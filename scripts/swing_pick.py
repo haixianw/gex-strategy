@@ -2,7 +2,8 @@
 GEX percentile + trend and mark which to BUY at the open for the free slots (default 3).
 
   python scripts/swing_pick.py
-  python scripts/swing_pick.py --no-gex            # trend only, without Theta Terminal
+  python scripts/swing_pick.py                     # trend ranking (live rule), no Theta Terminal needed
+  python scripts/swing_pick.py --gex               # old GEX + trend ranking (needs Theta Terminal)
 Every candidate and pick is logged to data_cache/live/swing_picks.csv (forward test).
 """
 import argparse
@@ -21,13 +22,13 @@ def main():
     ap.add_argument("--held", nargs="*", default=None, help="SYMBOL:YYYY-MM-DD (default: positions.csv)")
     ap.add_argument("--slots", type=int, default=daily.SLOTS)
     ap.add_argument("--equity", type=float, default=None, help="default: capital + realized P&L from the journal")
-    ap.add_argument("--no-gex", action="store_true")
+    ap.add_argument("--gex", action="store_true", help="old GEX + trend ranking (needs Theta Terminal)")
     ap.add_argument("--no-refresh", action="store_true", help="use cached bars")
     a = ap.parse_args()
     held = ({h.split(":")[0].upper(): pd.Timestamp(h.split(":")[1]) for h in a.held}
             if a.held is not None else journal.held())
     ev = daily.evening(ALL, held, refresh=not a.no_refresh)
-    c, free = daily.morning(ev, slots=a.slots, equity=a.equity, use_gex=not a.no_gex, held=held)
+    c, free = daily.morning(ev, slots=a.slots, equity=a.equity, use_gex=a.gex, held=held)
     pd.set_option("display.width", 220)
     print(f"last closed session: {ev['date'].max()}   free slots at the open: {free}")
     h = ev[ev["symbol"].isin(held)]

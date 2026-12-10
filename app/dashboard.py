@@ -181,7 +181,7 @@ def equity_chart(eq: pd.Series, spy: pd.Series | None, band: pd.DataFrame | None
 def page_today():
     st.header("今日")
     st.caption("规则：SPY 在 200 日线上方时，收盘 > SMA200 且 RSI(2) < 10 → 次日开盘买；收盘 > SMA5 或满 10 天 → 次日开盘卖；"
-               "财报前 5 天不买、持仓在财报前一天收盘卖。同一天多个信号按 GEX 分位 + 趋势排名，持 3 只。")
+               "财报前 5 天不买、持仓在财报前一天收盘卖。同一天多个信号按趋势强弱（高出 SMA200 越多越好）排名，持 3 只。")
     held = journal.held()
     c1, c2 = st.columns(2)
     with c1:
@@ -201,17 +201,17 @@ def page_today():
             clear_caches()
             st.success(f"完成：最后收盘日 {ev['date'].max()}")
     with c2:
-        st.subheader("② 第二天早上（6:45 以后）")
-        use_gex = st.toggle("使用 GEX 排名（需要 Theta Terminal 开着）", value=True)
-        if st.button("读取今天开盘 GEX 并排名", type="primary", use_container_width=True):
+        st.subheader("② 第二天开盘前（9:28 前）")
+        use_gex = st.toggle("旧规则：GEX + 趋势排名（需要 Theta Terminal）", value=False)
+        if st.button("排名并选出今天要买的", type="primary", use_container_width=True):
             f = journal.LIVE / "evening.csv"
             ev = daily.read_evening(f) if f.exists() else daily.evening(ALL, held, refresh=False)
             try:
-                with st.spinner("计算候选股今天开盘的 GEX …"):
+                with st.spinner("排名中 …"):
                     c, free = daily.morning(ev, use_gex=use_gex, held=held)
                 st.session_state["picks"] = (c, free, use_gex)
             except Exception as e:  # noqa: BLE001
-                st.error(f"读取 GEX 失败（Theta Terminal 开着吗？）：{e}")
+                st.error(f"排名失败{'（Theta Terminal 开着吗？）' if use_gex else ''}：{e}")
 
     f = journal.LIVE / "evening.csv"
     if not f.exists():
@@ -244,7 +244,7 @@ def page_today():
         c, free, used = st.session_state["picks"]
         at = c.attrs if len(c) else {}
         st.write(f"开盘空余仓位：**{free}**　账户 ${at.get('equity', 0):,.0f}，可用已结算现金 ${at.get('cash', 0):,.0f}，"
-                 f"每只约 ${at.get('per_position', 0):,.0f}（用接近开盘价的限价单）" + ("" if used else "　⚠️ 未使用 GEX"))
+                 f"每只约 ${at.get('per_position', 0):,.0f}（用接近开盘价的限价单）" + ("　（旧规则：GEX + 趋势）" if used else "　（按趋势排名）"))
         if len(c):
             show = c[["pick", "symbol", "score", "gex_pct", "gex_$B", "trend_pct", "rsi2", "close", "shares",
                       "next_earn_gap"]].rename(columns={"pick": "操作", "score": "综合分(低=好)", "gex_pct": "GEX分位",
@@ -256,7 +256,7 @@ def page_today():
             c = c.assign(操作=c["action"].map(cn_action))
             st.dataframe(c[["symbol", "group", "close", "rsi2", "trend_pct", "next_earn_gap", "操作"]],
                          hide_index=True, use_container_width=True)
-            st.caption("早上点 ② 按 GEX + 趋势排名，选出要买的。")
+            st.caption("早上点 ② 按趋势排名，选出要买的。")
         else:
             st.write("今天没有买入候选。")
             c = pd.DataFrame()

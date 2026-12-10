@@ -25,7 +25,7 @@ RANKINGS = {  # label -> (column, description)
     "最超卖 RSI2": "rsi2",
     "波动最低": "atr_pct",
 }
-DEFAULT_RANKING = "GEX+趋势 1:1"
+DEFAULT_RANKING = "趋势最强"  # 2026-12-10: 2018-26 test, GEX adds nothing beyond trend
 
 
 def load_universe(symbols) -> tuple[dict, dict]:

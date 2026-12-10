@@ -2,8 +2,8 @@
 
 evening()  after the close (16:15-21:00 ET): refresh daily bars, evaluate every symbol and every
            held position -> table with action (BUY at open / SELL ... / hold / skip (earnings)).
-morning()  after ~06:45 ET with Theta Terminal: today's open GEX percentile for the BUY candidates,
-           rank by GEX + trend, mark BUY for the free slots, log to data_cache/live/swing_picks.csv.
+morning()  before the open: rank the BUY candidates by trend (live rule since 2026-12-10; use_gex=True = old GEX+trend),
+           mark BUY for the free slots, log to data_cache/live/swing_picks.csv.
 """
 from __future__ import annotations
 
@@ -93,7 +93,7 @@ def open_gex(symbol: str, date: str) -> tuple[float, float]:
 
 
 def morning(ev: pd.DataFrame, date: str | None = None, slots: int = SLOTS, equity: float | None = None,
-            use_gex: bool = True, held: dict | None = None, log: bool = True) -> tuple[pd.DataFrame, int]:
+            use_gex: bool = False, held: dict | None = None, log: bool = True) -> tuple[pd.DataFrame, int]:
     """Rank the BUY candidates of `ev` (output of evening). Returns (ranked candidates, free slots).
     Size like the backtest: each position = equity / slots, capped by settled cash left
     (equity and cash from journal.account() unless `equity` is given)."""
@@ -111,7 +111,7 @@ def morning(ev: pd.DataFrame, date: str | None = None, slots: int = SLOTS, equit
         c["gex_pct"] = [round(x[1], 2) if np.isfinite(x[1]) else np.nan for x in g]
     else:
         c["gex_$B"], c["gex_pct"] = np.nan, np.nan
-    c = rank_candidates(c)
+    c = rank_candidates(c, w_gex=0.5 if use_gex else 0.0)  # live rule since 2026-12-10: trend only
     acct = journal.account()
     if equity is None:
         equity, cash = acct["equity"], acct["cash"]
