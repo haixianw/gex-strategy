@@ -59,7 +59,7 @@ def build_trades(daily: dict, gex: dict, start="2024-01-01", earn_table: pd.Data
     spy = daily.get("SPY") if "SPY" in daily else (store.load_daily("SPY") if market_filter else None)
     if market_filter and spy is not None and len(spy):  # enter only if SPY closed above its SMA200 on the signal day
         up = market_up_series(spy).shift(1)
-        t = t[up.reindex(t["entry_date"]).fillna(False).astype(bool).values].reset_index(drop=True)
+        t = t[up.reindex(t["entry_date"]).astype("boolean").fillna(False).to_numpy(dtype=bool)].reset_index(drop=True)
     pct, net = [], []
     for s, dt in zip(t["symbol"], t["entry_date"]):
         g = gex.get(s)
