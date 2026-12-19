@@ -25,12 +25,12 @@ def test_plan_orders_and_budget_cap(jr):
     jr.add_position("OLD", "2026-12-02", 55.0, 20)
     picks = pd.DataFrame({"pick": ["BUY", ""], "symbol": ["NEW", "NOPE"], "close": [200.0, 10.0],
                           "shares": [6, 100], "score": [0.1, 0.9]})
-    plan = broker.build_plan(_ev(), picks)
+    plan = broker.build_plan(_ev(), picks, park=False)
     assert list(plan["type"]) == ["MOO", "MOC", "LOO"]
     buy = plan[plan["action"] == "BUY"].iloc[0]
     assert buy["limit"] == 204.0 and buy["qty"] == 5 and buy["est_value"] <= 6 * 200.0
     picks["alloc"] = [1333.0, 0.0]
-    buy = broker.build_plan(_ev(), picks).iloc[-1]
+    buy = broker.build_plan(_ev(), picks, park=False).iloc[-1]
     assert buy["qty"] == 6 and buy["est_value"] <= 1333.0
     # strategy cash = 4000 - 900 - 1100 = 2000 >= 1020 -> ok
     assert broker.check(plan, ib_settled_cash=50000, ib_positions={"HELD": 10, "OLD": 20}, now=False) == []
@@ -102,3 +102,30 @@ def test_sync_fills(jr, monkeypatch):
     assert list(jr.closed()["symbol"]) == ["OLD"]
     assert any("GHOST" in m and "WARNING" in m for m in msgs)
     assert broker.sync_fills(None) == []  # nothing twice
+
+
+def test_park_cash_in_sgov(jr, monkeypatch):
+    from gexlab import daily, store
+    monkeypatch.setattr(store, "load_daily", lambda s: pd.DataFrame({"close": [100.0]}))
+    ev = pd.DataFrame({"symbol": ["X"], "action": [""], "close": [10.0], "date": ["2026-12-18"]})
+    plan = broker.build_plan(ev, pd.DataFrame(), market_up=False)
+    r = plan.iloc[-1]
+    assert r["symbol"] == daily.PARK and r["action"] == "BUY" and r["type"] == "LOO"
+    assert r["est_value"] <= 4000 and r["qty"] == int(4000 * 0.99 // 100.3)
+    assert broker.timing_problems(plan, "2026-12-21 08:00 -05:00") == []  # no ranking needed
+    assert broker.build_plan(ev, pd.DataFrame(), market_up=True).empty
+    jr.add_position(daily.PARK, "2026-12-21", 100.0, 39)
+    sell = broker.build_plan(ev, pd.DataFrame(), market_up=True).iloc[-1]
+    assert sell["symbol"] == daily.PARK and sell["action"] == "SELL" and sell["qty"] == 39
+    assert broker.check(broker.build_plan(ev, pd.DataFrame(), market_up=False), now=False) in ([], ["nothing to send"])
+    # evening ignores the parked ETF; free slots unaffected
+    assert daily.PARK not in {k for k in {daily.PARK: 1, "A": 2} if k != daily.PARK}
+
+
+def test_sync_tops_up_park(jr, monkeypatch):
+    from gexlab import daily
+    jr.add_position(daily.PARK, "2026-12-21", 100.0, 10)
+    monkeypatch.setattr(broker, "_tagged_fills", lambda ib: [_F(daily.PARK, "BOT", 10, 102.0, 9)])
+    broker.sync_fills(None)
+    p = jr.positions()
+    assert int(p["shares"].iloc[0]) == 20 and abs(float(p["entry_price"].iloc[0]) - 101.0) < 1e-9

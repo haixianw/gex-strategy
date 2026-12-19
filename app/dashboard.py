@@ -220,7 +220,8 @@ def page_today():
     ev = daily.read_evening(f)
     mk = daily.market_up()
     st.caption(f"信号基于 {ev['date'].max()} 收盘　大盘过滤："
-               + ("SPY 在 200 日线上方，可以开新仓" if mk else "⚠️ SPY 在 200 日线下方，不开新仓（持仓照常卖）"
+               + ("SPY 在 200 日线上方，可以开新仓" if mk else "⚠️ SPY 在 200 日线下方，不开新仓（持仓照常卖），"
+                  "策略的闲置现金在 ③ 里买成 SGOV（短期国债 ETF）"
                   if mk is not None else "没有 SPY 日线"))
     h = ev[ev["symbol"].isin(held)].reindex(
         columns=["symbol", "date", "close", "sma5", "rsi2", "held_days", "next_earn_gap", "action"])
@@ -234,6 +235,9 @@ def page_today():
         p["浮盈 %"] = ((p["close"] / p["entry_price"] - 1) * 100).round(2)
         p["操作"] = p["action"].fillna("").map(cn_action)
         p.loc[~fresh, "操作"] = "今天收盘后点 ① 再判断"
+        park = p["symbol"] == daily.PARK
+        p.loc[park, "操作"] = "闲置现金（国债 ETF），大盘回到 200 日线上方后开盘卖出"
+        p.loc[park, ["held_days", "next_earn_gap"]] = np.nan, ""
         st.dataframe(p[["symbol", "entry_date", "entry_price", "shares", "close", "浮盈 $", "浮盈 %", "held_days",
                         "next_earn_gap", "操作"]], hide_index=True, use_container_width=True)
     else:

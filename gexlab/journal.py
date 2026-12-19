@@ -61,6 +61,20 @@ def add_position(symbol: str, entry_date, entry_price: float, shares: int, note:
     _write(pd.concat([p, row], ignore_index=True) if len(p) else row, POS)
 
 
+def add_to_position(symbol: str, price: float, shares: int) -> None:
+    """Add shares to a held position at their average price (used for the cash-parking ETF)."""
+    p = positions()
+    m = p["symbol"] == symbol
+    if not m.any():
+        raise ValueError(f"{symbol} is not held")
+    i = p.index[m][0]
+    old_sh, old_px = int(p.at[i, "shares"]), float(p.at[i, "entry_price"])
+    new_sh = old_sh + int(shares)
+    p.at[i, "entry_price"] = round((old_sh * old_px + int(shares) * float(price)) / new_sh, 4)
+    p.at[i, "shares"] = new_sh
+    _write(p, POS)
+
+
 def close_position(symbol: str, exit_date, exit_price: float, reason: str = "", note: str = "",
                    costs: IBKRProCosts | None = None) -> dict:
     """Move a position to closed.csv; pnl includes estimated IBKR costs both ways."""

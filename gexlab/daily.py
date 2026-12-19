@@ -15,6 +15,7 @@ from .swing_live import closed_sessions, evaluate, rank_candidates
 from .universe import ALL, group_of
 
 SLOTS = 3
+PARK = "SGOV"  # T-bill ETF that holds the strategy's idle cash while the market filter blocks entries
 MARKET_FILTER = True  # no new entries while SPY closed below its SMA200 (10-year test 2026-12-10)
 
 
@@ -40,9 +41,10 @@ def read_evening(f=None) -> pd.DataFrame:
 
 def evening(symbols=ALL, held: dict | None = None, refresh: bool = True, now=None) -> pd.DataFrame:
     held = journal.held() if held is None else held
-    syms = list(dict.fromkeys(list(symbols) + list(held)))
+    held = {k: v for k, v in held.items() if k != PARK}  # the cash parking ETF is not a swing position
+    syms = [s for s in dict.fromkeys(list(symbols) + list(held)) if s != PARK]
     if refresh:
-        store.update_daily(syms, verbose=False)
+        store.update_daily(syms + [PARK], verbose=False)
     et = earnings.load()
     up = market_up(now) if MARKET_FILTER else True
     up = True if up is None else up
@@ -99,6 +101,7 @@ def morning(ev: pd.DataFrame, date: str | None = None, slots: int = SLOTS, equit
     (equity and cash from journal.account() unless `equity` is given)."""
     date = date or pd.Timestamp.now(tz="America/New_York").strftime("%Y%m%d")
     held = journal.held() if held is None else held
+    held = {k: v for k, v in held.items() if k != PARK}
     h = ev[ev["symbol"].isin(held)] if len(ev) else ev
     selling = set(h.loc[h["action"].fillna("").str.startswith("SELL at open"), "symbol"]) if len(h) else set()
     free = max(slots - (len(held) - len(selling)), 0)

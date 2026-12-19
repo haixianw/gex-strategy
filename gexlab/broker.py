@@ -11,6 +11,9 @@ Orders (all tagged orderRef='gexswing'):
   BUY   LOO  (limit on open, tif OPG)   limit = last close x (1 + max_gap), shares = allocation // limit
   SELL  MOO  (market on open, tif OPG)  for 'SELL at open' signals
   SELL  MOC  (market on close)          for 'sell before the close' (earnings tomorrow)
+Cash parking (daily.PARK = SGOV, T-bill ETF): while SPY closed below its SMA200 (no new entries) the
+strategy's settled cash buys SGOV with an opening limit order; the first morning after SPY closes back
+above, SGOV is sold at the open (its cash settles T+1, so stock buys resume the day after).
 OPG orders must reach IBKR before 09:28 ET; MOC before 15:50 ET.
 
 TWS: File/Global Configuration > API > Settings: Enable ActiveX and Socket Clients, UNtick Read-Only API,
@@ -29,8 +32,39 @@ PAPER, LIVE = 7497, 7496
 MAX_ORDERS_PER_DAY = 8
 
 
-def build_plan(ev: pd.DataFrame, picks: pd.DataFrame, max_gap: float = 0.02) -> pd.DataFrame:
-    """Orders for today from last night's evaluation `ev` and the morning ranking `picks`."""
+def park_order(market_up: bool | None, planned_buys: float = 0.0, now=None) -> dict | None:
+    """SGOV order for the cash parking rule, or None."""
+    from . import daily, store
+
+    pos = journal.positions()
+    held = pos.loc[pos["symbol"] == daily.PARK, "shares"]
+    if market_up is None:
+        return None
+    if market_up and len(held):
+        q = int(held.iloc[0])
+        return {"action": "SELL", "symbol": daily.PARK, "qty": q, "type": "MOO", "limit": None,
+                "est_value": round(q * float(store.load_daily(daily.PARK)["close"].iloc[-1]), 2),
+                "why": "park: SPY back above SMA200 -> sell T-bill ETF"}
+    if not market_up:
+        d = store.load_daily(daily.PARK)
+        if d.empty:
+            return None
+        cash = journal.account(now)["cash"] - planned_buys
+        limit = round(float(d["close"].iloc[-1]) * 1.003, 2)
+        q = int(max(cash, 0) * 0.99 // limit)  # 1% left for commissions
+        if q * limit >= 300:
+            return {"action": "BUY", "symbol": daily.PARK, "qty": q, "type": "LOO", "limit": limit,
+                    "est_value": round(q * limit, 2),
+                    "why": "park: SPY below SMA200 -> idle cash in T-bill ETF" + (" (top up)" if len(held) else "")}
+    return None
+
+
+def build_plan(ev: pd.DataFrame, picks: pd.DataFrame, max_gap: float = 0.02, market_up: bool | None = None,
+               park: bool = True) -> pd.DataFrame:
+    """Orders for today from last night's evaluation `ev` and the morning ranking `picks`
+    (+ the SGOV cash-parking order; market_up=None reads it from SPY bars)."""
+    from . import daily
+
     rows = []
     pos = journal.positions().set_index("symbol") if len(journal.positions()) else pd.DataFrame()
     if len(ev) and len(pos):
@@ -51,6 +85,11 @@ def build_plan(ev: pd.DataFrame, picks: pd.DataFrame, max_gap: float = 0.02) -> 
             if qty > 0:
                 rows.append({"action": "BUY", "symbol": r["symbol"], "qty": qty, "type": "LOO", "limit": limit,
                              "est_value": round(qty * limit, 2), "why": f"rank score {r['score']}"})
+    if park and len(ev):
+        mu = daily.market_up() if market_up is None else market_up
+        po = park_order(mu, sum(r["est_value"] for r in rows if r["action"] == "BUY"))
+        if po:
+            rows.append(po)
     plan = pd.DataFrame(rows, columns=["action", "symbol", "qty", "type", "limit", "est_value", "why"])
     plan.attrs["signal_date"] = str(ev["date"].max()) if len(ev) and "date" in ev else None
     plan.attrs["picks_date"] = picks.attrs.get("run_date") if len(picks) else None
@@ -80,7 +119,10 @@ def timing_problems(plan: pd.DataFrame, now=None) -> list[str]:
         gap = int(np.busday_count(pd.Timestamp(sig).date(), today.date()))
         if gap < 1 or gap > 2:
             out.append(f"signals are from the close of {sig}, not the last session before today (run step 1 again)")
-    if (plan["action"] == "BUY").any() and plan.attrs.get("picks_date") != today.strftime("%Y%m%d"):
+    from . import daily
+
+    stock_buys = (plan["action"] == "BUY") & (plan["symbol"] != daily.PARK)
+    if stock_buys.any() and plan.attrs.get("picks_date") != today.strftime("%Y%m%d"):
         out.append("the BUY ranking is not from this morning (run step 2 again)")
     return out
 
@@ -103,7 +145,9 @@ def check(plan: pd.DataFrame, ib_settled_cash: float | None = None, ib_positions
                         f"(budget ${acct['equity']:,.2f})")
     if ib_settled_cash is not None and need > ib_settled_cash + 0.01:
         problems.append(f"buys need up to ${need:,.2f} but IBKR settled cash is ${ib_settled_cash:,.2f}")
-    held = set(journal.positions()["symbol"])
+    from . import daily
+
+    held = set(journal.positions()["symbol"]) - {daily.PARK}  # SGOV may be topped up
     for s in buys["symbol"]:
         if s in held:
             problems.append(f"{s} is already held by the strategy")
@@ -231,6 +275,8 @@ def sync_fills(ib) -> list[str]:
     """Write filled strategy orders into the journal (buys -> positions, sells -> closed).
     TWS only reports executions of the CURRENT day, so sync the same day (step 1 does it after the close).
     Fills are grouped per order; synced orders are remembered in synced_orders.txt."""
+    from . import daily
+
     done_f = journal.LIVE / "synced_orders.txt"
     done = _synced()
     groups = {}
@@ -252,7 +298,10 @@ def sync_fills(ib) -> list[str]:
         sym, sh = g["symbol"], int(round(g["shares"]))
         pos = journal.positions()
         try:
-            if g["side"] == "BOT":
+            if g["side"] == "BOT" and sym in set(pos["symbol"]) and sym == daily.PARK:
+                journal.add_to_position(sym, round(px, 4), sh)
+                msgs.append(f"bought {sh} more {sym} @ {px:.2f}")
+            elif g["side"] == "BOT":
                 journal.add_position(sym, day, round(px, 4), sh, "IBKR auto")
                 msgs.append(f"bought {sh} {sym} @ {px:.2f}")
             else:
