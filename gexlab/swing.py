@@ -42,8 +42,9 @@ def add_indicators(d: pd.DataFrame, trend: int = 200) -> pd.DataFrame:
 
 def symbol_trades(d: pd.DataFrame, entry_rsi: float = 10, exit: str = "sma5", max_hold: int = 10,
                   stop_atr: float | None = None, trend: int = 200, gap_days=None,
-                  earn_skip: int = 5) -> pd.DataFrame:
-    """Per-share trades (no sizing, no costs) for one symbol's daily bars.
+                  earn_skip: int = 5, stop_close_pct: float | None = None) -> pd.DataFrame:
+    """stop_close_pct: sell at the next open after a CLOSE more than this fraction below the entry.
+    Per-share trades (no sizing, no costs) for one symbol's daily bars.
     Earnings exits are sold at the close of day k but booked with exit_date = k+1 (the gap day),
     so a portfolio frees the slot and the cash no earlier than in reality."""
     d = add_indicators(d, trend)
@@ -73,9 +74,11 @@ def symbol_trades(d: pd.DataFrame, entry_rsi: float = 10, exit: str = "sma5", ma
                 exit_px, exit_day, reason = c[k], k + 1, "earnings"
                 break
             out = (c[k] > sma5[k]) if exit == "sma5" else (r2[k] > 70)
-            if out or k - e + 1 >= max_hold:
+            stopped = stop_close_pct is not None and c[k] <= entry * (1 - stop_close_pct)
+            if out or stopped or k - e + 1 >= max_hold:
                 if k + 1 < n:
-                    exit_px, exit_day, reason = o[k + 1], k + 1, ("signal" if out else "time")
+                    exit_px, exit_day = o[k + 1], k + 1
+                    reason = "signal" if out else ("stop" if stopped else "time")
                 break
             k += 1
         if exit_px is None:  # data ended while holding
@@ -90,8 +93,8 @@ def symbol_trades(d: pd.DataFrame, entry_rsi: float = 10, exit: str = "sma5", ma
 
 def portfolio(trades: pd.DataFrame, equity: float = 4000.0, max_pos: int = 2,
               costs: IBKRProCosts | None = None, size_mult: pd.Series | None = None,
-              closes: pd.DataFrame | None = None, rank: str = "rsi2", topup: float = 0.0
-              ) -> tuple[pd.DataFrame, pd.Series]:
+              closes: pd.DataFrame | None = None, rank: str = "rsi2", topup: float = 0.0,
+              cash_ret: pd.Series | None = None) -> tuple[pd.DataFrame, pd.Series]:
     """Take trades in entry-date order (most oversold first) if a slot and settled cash are free.
     Each position = equity / max_pos x size_mult (capped by settled cash). Cash account: sale
     proceeds settle the next business day. Same-day signals are taken in ascending `rank`
@@ -109,7 +112,12 @@ def portfolio(trades: pd.DataFrame, equity: float = 4000.0, max_pos: int = 2,
     open_pos, taken = [], []
     eq_marks = {}
     by_entry = {dt: g for dt, g in t.groupby("entry_date")}
+    prev_dt = None
     for dt in days:
+        if cash_ret is not None and prev_dt is not None and cash > 0:  # idle settled cash parked in T-bills
+            g = cash_ret[(cash_ret.index > prev_dt) & (cash_ret.index <= dt)]
+            cash *= float((1 + g).prod())
+        prev_dt = dt
         for sd in [s for s in unsettled if s <= dt]:
             cash += unsettled.pop(sd)
         # exits at today's open

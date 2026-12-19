@@ -43,13 +43,13 @@ def load_universe(symbols) -> tuple[dict, dict]:
 
 def build_trades(daily: dict, gex: dict, start="2024-01-01", earn_table: pd.DataFrame | None = None,
                  oos="2026-01-01", entry_rsi: float = 10, max_hold: int = 10,
-                 market_filter: bool = False) -> pd.DataFrame:
+                 market_filter: bool = False, stop_close_pct: float | None = None) -> pd.DataFrame:
     """Every rule trade of every symbol (one position per symbol), with GEX at the entry open
     and the cross-sectional rank scores."""
     parts = []
     for s, d in daily.items():
         gd = earnings.gap_days(earn_table, s) if earn_table is not None and len(earn_table) else None
-        t = symbol_trades(d, entry_rsi, "sma5", max_hold, None, 200, gap_days=gd)
+        t = symbol_trades(d, entry_rsi, "sma5", max_hold, None, 200, gap_days=gd, stop_close_pct=stop_close_pct)
         if len(t):
             parts.append(t.assign(symbol=s, group=group_of(s)))
     if not parts:
