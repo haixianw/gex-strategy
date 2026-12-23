@@ -79,6 +79,8 @@ def close_position(symbol: str, exit_date, exit_price: float, reason: str = "", 
                    costs: IBKRProCosts | None = None) -> dict:
     """Move a position to closed.csv; pnl includes estimated IBKR costs both ways."""
     costs = costs or IBKRProCosts()
+    if not exit_price or float(exit_price) <= 0:
+        raise ValueError("exit price must be > 0")
     p = positions()
     m = p["symbol"] == symbol
     if not m.any():
@@ -113,6 +115,26 @@ def set_setting(key: str, value) -> None:
     d[key] = value
     LIVE.mkdir(parents=True, exist_ok=True)
     SETTINGS.write_text(json.dumps(d))
+
+
+def fix_exit_price(symbol: str, exit_price: float, exit_date=None, costs: IBKRProCosts | None = None) -> dict:
+    """Correct the exit price of the latest closed trade of `symbol` (or the one on exit_date); P&L recomputed."""
+    costs = costs or IBKRProCosts()
+    if float(exit_price) <= 0:
+        raise ValueError("exit price must be > 0")
+    c = closed()
+    m = c["symbol"] == symbol
+    if exit_date is not None:
+        m &= pd.to_datetime(c["exit_date"]) == pd.Timestamp(exit_date)
+    if not m.any():
+        raise ValueError(f"no closed trade for {symbol}")
+    i = c.index[m][-1]
+    sh, e, x = int(c.at[i, "shares"]), float(c.at[i, "entry_price"]), float(exit_price)
+    c.at[i, "exit_price"] = x
+    c.at[i, "pnl"] = round(sh * (x - e) - costs.total(sh, e, "buy") - costs.total(sh, x, "sell"), 2)
+    c.at[i, "ret_pct"] = round((x / e - 1) * 100, 2)
+    _write(c, CLOSED)
+    return c.loc[i].to_dict()
 
 
 def capital() -> float:

@@ -32,3 +32,17 @@ def test_account_grows_with_pnl_and_respects_settlement(monkeypatch, tmp_path):
     assert 5090 < a["equity"] < 5100 and a["open_cost"] == 1000.0
     assert a["unsettled"] == 1100.0 and a["cash"] == pytest.approx(a["equity"] - 2100.0)
     assert journal.account(today="2026-12-08")["unsettled"] == 0.0
+
+
+def test_fix_exit_price(tmp_path, monkeypatch):
+    import pytest
+    from gexlab import journal
+    for k, v in (("LIVE", tmp_path), ("POS", tmp_path / "p.csv"), ("CLOSED", tmp_path / "c.csv"),
+                 ("SETTINGS", tmp_path / "s.json")):
+        monkeypatch.setattr(journal, k, v)
+    journal.add_position("HD", "2026-12-09", 350.22, 3)
+    with pytest.raises(ValueError):
+        journal.close_position("HD", "2026-12-21", 0)
+    journal.close_position("HD", "2026-12-21", 1.0)
+    r = journal.fix_exit_price("HD", 332.0)
+    assert r["exit_price"] == 332.0 and -60 < r["pnl"] < -54

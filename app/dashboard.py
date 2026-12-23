@@ -401,12 +401,15 @@ def page_positions():
             st.markdown("**记录卖出**")
             sym2 = st.selectbox("持仓", list(p["symbol"]) if len(p) else [])
             dt2 = st.date_input("卖出日期", value=pd.Timestamp.now().date())
-            px2 = st.number_input("卖出价", min_value=0.0, step=0.01, format="%.2f")
+            px2 = st.number_input("卖出价", min_value=0.01, value=None, step=0.01, format="%.2f")
             reason = st.selectbox("原因", ["收盘 > SMA5", "满 10 天", "财报前卖出", "主观判断", "其他"])
             if st.form_submit_button("保存卖出") and sym2:
-                r = journal.close_position(sym2, dt2, px2, reason)
-                st.success(f"{sym2} 已平仓，盈亏 ${r['pnl']:,.2f}（已扣估算佣金）")
-                st.rerun()
+                if not px2:
+                    st.error("请填写卖出价")
+                else:
+                    r = journal.close_position(sym2, dt2, px2, reason)
+                    st.success(f"{sym2} 已平仓，盈亏 ${r['pnl']:,.2f}（已扣估算佣金）")
+                    st.rerun()
     with tab2:
         c = journal.closed()
         if len(c):
@@ -421,6 +424,15 @@ def page_positions():
             fig.update_layout(height=300, title="累计已实现盈亏 $", margin=dict(l=10, r=10, t=40, b=10))
             st.plotly_chart(fig, use_container_width=True)
             st.dataframe(c.sort_values("exit_date", ascending=False), hide_index=True, use_container_width=True)
+            with st.form("fix_exit"):
+                st.markdown("**修正卖出价**（记错了卖出价时用，盈亏会重新计算）")
+                f1, f2 = st.columns(2)
+                fs = f1.selectbox("股票（改它最近一笔已平仓交易）", sorted(c["symbol"].unique()))
+                fp = f2.number_input("正确的卖出价", min_value=0.01, value=None, step=0.01, format="%.2f")
+                if st.form_submit_button("保存修正") and fs and fp:
+                    r = journal.fix_exit_price(fs, fp)
+                    st.success(f"{fs} 卖出价改为 {fp:.2f}，盈亏 ${r['pnl']:,.2f}")
+                    st.rerun()
         else:
             st.write("还没有平仓记录。")
     with tab3:
